@@ -2267,15 +2267,22 @@ class afcIFS(afcUnit):
             self.head = None
 
     def unit_load_lane(self, cur_lane: AFCLane, cur_extruder: Any,
-                       gcmd: Any = "callback") -> bool:
+                       load_to_gears: bool = False, gcmd: Any = "callback") -> bool:
         """
         Load a lane into the toolhead through the firmware (load_sequence's hook).
 
         :param cur_lane: Lane to load
         :param cur_extruder: Extruder object, unused
+        :param load_to_gears: Stop at the extruder gears (tool_stn calibration); the
+            firmware always loads to the nozzle, so this is refused
         :param gcmd: The command the load runs under
         :return bool: True when the firmware reports the lane's slot in the head
         """
+        if load_to_gears:
+            self.afc.error.AFC_error(f"Lane {cur_lane.name}: the {self.backend.name} loads to "
+                                     "the nozzle and does not support gear-only loading.",
+                                     pause=self.afc.function.in_print(), gcmd=gcmd)
+            return False
         swap = self.swap_from is not None
         self.swap_from = None
         slot = self.slot_of(cur_lane)
