@@ -1,5 +1,7 @@
 # afc-kiln
 
+> **Parts:** the printers, boards, readers and other gear that go with this project are listed at [projects.die-hard.net/gear](https://projects.die-hard.net/gear) (Amazon affiliate links).
+
 [AFC-Klipper-Add-On](https://github.com/AFCProject/AFC-Klipper-Add-On) (the AFC Project)
 on Kiln OS, with the AD5X IFS as an AFC unit. **Testing release: running
 on one AD5X since 2026-11-08 (idle changes, two-color prints, Spoolman).
@@ -133,7 +135,7 @@ AFC and Kiln both have an endless-spool feature; with this plugin AFC does the c
 ## Spoolman
 
 AFC keeps a Spoolman spool per lane (`SET_SPOOL_ID`, the AFC panels,
-[FF_NFC](https://github.com/DIEHARDave/FF_NFC) tag scans) and makes it
+[LaneTag for Klipper](https://github.com/DIEHARDave/lanetag-klipper) tag scans) and makes it
 Moonraker's active spool on each tool load, so usage is logged against
 it. Kiln's optional spoolman plugin (`[spoolman_slots]`) does the same per
 IFS slot on every IFS load. With `sync_spools`, the two stay in step: AFC's
