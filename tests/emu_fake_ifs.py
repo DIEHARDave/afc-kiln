@@ -5,7 +5,7 @@ Every tick the fake reads (and deletes) the control file; each line is
 print.
 
     python3 tests/emu_fake_ifs.py --emu <KILN_IFSJacker/emulator> \\
-        --link /tmp/ifs_afc --ctl ~/kiln_afc_test/ifs_ctl [--speed 40] [--log f]
+        --link ~/kiln_afc_test/ifs --ctl ~/kiln_afc_test/ifs_ctl [--speed 40] [--log f]
 """
 import argparse
 import os

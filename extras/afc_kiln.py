@@ -8,6 +8,8 @@
 #
 # - extras.__path__ gets the plugin's afc_ifs/ folder and the AFC checkout's
 #   extras/ folder, so "from extras.AFC_utils import ..." resolves;
+# - sys.path gets the AFC checkout's lib/src, where newer AFC keeps part of
+#   its code (the afc_lib package, which AFC's installer adds with pip);
 # - printer.load_object is wrapped so a section or object named after a
 #   module in those folders (AFC, AFC_lane lane1, AFC_spool, ...) is created
 #   from there, the way Klipper's own load_object would;
@@ -17,6 +19,9 @@
 #   plugin.cfg's IFS unit sections are dropped and [AFC_FF]
 #   (afc_ifs/AFC_FF.py, the AD5X head sensor as AFC's toolhead sensor) is
 #   created before [AFC_extruder] needs it.
+#
+# One thing changes in AFC: a lane loaded while the print is paused leaves
+# the saved position to RESUME (_restore_pos).
 #
 # Since plugin API 1.7 Kiln loads both folders itself (plugin.json
 # module_dirs; AFC is a git submodule at the tested commit). The bridge
@@ -298,26 +303,49 @@ def _add_paths(afc_dir):
     return dirs
 
 
+def _add_afc_lib(afc_dir):
+    """Newer AFC has part of its code in a Python package, lib/src/afc_lib.
+    It has no dependencies, so its folder on sys.path is enough. Returns
+    whether this AFC has one."""
+    lib = os.path.join(afc_dir, 'lib', 'src')
+    if not os.path.isfile(os.path.join(lib, 'afc_lib', '__init__.py')):
+        return False
+    # In front, also when an earlier start used another afc_path
+    if lib in sys.path:
+        sys.path.remove(lib)
+    sys.path.insert(0, lib)
+    return True
+
+
 def _forget_modules(dirs):
-    """Drop AFC's modules (and AFC_IFS) that an earlier Klipper start in
-    this process imported, so RESTART loads the files on disk: Klipper keeps
-    imported modules across RESTART, and Kiln's Moonraker can't restart the
-    Klipper service after an update (provider: none). Returns the names."""
+    """Drop AFC's modules (AFC_IFS and afc_lib too) that an earlier Klipper
+    start in this process imported, so RESTART loads the files on disk:
+    Klipper keeps imported modules across RESTART, and Kiln's Moonraker
+    can't restart the Klipper service after an update (provider: none).
+    Returns the names."""
     names = set()
     for d in dirs:
         try:
             names.update(fn[:-3] for fn in os.listdir(d) if fn.endswith('.py'))
         except OSError:
             pass
-    return sorted(n for n in names
-                  if sys.modules.pop('extras.' + n, None) is not None)
+    gone = [n for n in names
+            if sys.modules.pop('extras.' + n, None) is not None]
+    for n in list(sys.modules):
+        if n.split('.')[0] == 'afc_lib':
+            del sys.modules[n]
+            gone.append(n)
+    return sorted(gone)
 
 
 def _teach_unit_type():
     # AFC keeps per-type behavior in module-level lists; IFS lanes behave
     # like OpenAMS lanes (one sensor per lane, no lane stepper).
     lane_mod = importlib.import_module('extras.AFC_lane')
-    unit_mod = importlib.import_module('extras.AFC_unit')
+    try:
+        unit_mod = importlib.import_module('extras.AFC_unit')
+    except ModuleNotFoundError:
+        unit_mod = importlib.import_module('afc_lib.unit')
     for lst in (lane_mod.ONLY_LOAD_TYPES, lane_mod.EXCLUDE_TYPES,
                 unit_mod.SENSORLESS_UNITS):
         if IFS_TYPE not in lst:
@@ -385,6 +413,7 @@ class KilnAFC:
                 "afc_kiln: no AFC checkout at %s. Run install.sh in the "
                 "plugin folder (it clones AFC-Klipper-Add-On)." % self.afc_dir)
         self.dirs = _add_paths(self.afc_dir)
+        _add_afc_lib(self.afc_dir)
         reloaded = _forget_modules(self.dirs)
         if reloaded:
             logging.info("afc_kiln: reloading %d AFC modules", len(reloaded))
@@ -393,6 +422,7 @@ class KilnAFC:
         self.dropped = drop_ifs_unit(config.fileconfig)             if config.has_section(FF_SECTION) else []
         self._orig_load_object = printer.load_object
         printer.load_object = self._load_object
+        printer.register_event_handler('klippy:connect', self._connect)
         logging.info("afc_kiln: AFC modules from %s", ", ".join(self.dirs))
         if config.has_section(FF_SECTION):
             # [AFC_extruder extruder] (plugin.cfg) comes before the unit file's
@@ -400,6 +430,25 @@ class KilnAFC:
             self._load_object(config, FF_SECTION)
             logging.info("afc_kiln: another AFC unit in place of the IFS; "
                          "dropped %s", ", ".join(self.dropped) or "nothing")
+
+    def _connect(self):
+        self.afc = self.printer.lookup_object('AFC', None)
+        if self.afc is not None:
+            self._afc_restore_pos = self.afc.restore_pos
+            self.afc.restore_pos = self._restore_pos
+
+    def _restore_pos(self, move_z_first=True):
+        """AFC goes back to the print after every tool change, also after one
+        made while the print is paused. The nozzle would leave the purge box
+        at print height, cross the print and wait on it, and RESUME would
+        have no position left and go on in M82, almost without filament.
+        Keep the position for RESUME, which AFC restores once the print is
+        no longer paused. (Newer AFC does this itself.)"""
+        if self.afc.function.is_paused():
+            if self.afc.current_state != 'Error':
+                self.afc.current_state = type(self.afc.current_state).IDLE
+            return
+        self._afc_restore_pos(move_z_first)
 
     def _retire_afclite(self, config):
         # ENABLE_PLUGIN NAME=afc with afclite still on: this start has

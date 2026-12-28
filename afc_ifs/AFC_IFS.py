@@ -33,7 +33,10 @@ if TYPE_CHECKING:
     from gcode import GCodeCommand
     from extras.AFC_lane import AFCLane
 
-try: from extras.AFC_utils import ERROR_STR
+# Newer AFC has AFC_utils and AFC_unit in its afc_lib package
+try:
+    try: from extras.AFC_utils import ERROR_STR
+    except ModuleNotFoundError: from afc_lib.utils import ERROR_STR
 except:
     error_str = f"Error when trying to import AFC_utils.ERROR_STR\n{traceback.format_exc()}"
     raise error(error_str)
@@ -43,7 +46,9 @@ except:
     error_str = ERROR_STR.format(import_lib="AFC_lane", trace=traceback.format_exc())
     raise error(error_str)
 
-try: from extras.AFC_unit import afcUnit
+try:
+    try: from extras.AFC_unit import afcUnit
+    except ModuleNotFoundError: from afc_lib.unit import afcUnit
 except:
     error_str = ERROR_STR.format(import_lib="AFC_unit", trace=traceback.format_exc())
     raise error(error_str)
@@ -53,7 +58,9 @@ except:
     error_str = ERROR_STR.format(import_lib="AFC_lane", trace=traceback.format_exc())
     raise error(error_str)
 
-try: import extras.AFC_unit as afc_unit_module
+try:
+    try: import extras.AFC_unit as afc_unit_module
+    except ModuleNotFoundError: import afc_lib.unit as afc_unit_module
 except:
     error_str = ERROR_STR.format(import_lib="AFC_unit", trace=traceback.format_exc())
     raise error(error_str)
@@ -846,8 +853,8 @@ def patch_metadata_retry() -> None:
     """
     try:
         from urllib.parse import quote, urljoin
-        import extras.AFC_utils as afc_utils
-        cls = afc_utils.AFC_moonraker
+        try: from extras.AFC_utils import AFC_moonraker as cls
+        except ModuleNotFoundError: from afc_lib.moonraker import AFC_moonraker as cls
     except Exception:
         return
     if getattr(cls, "_ifs_metadata_retry", False):

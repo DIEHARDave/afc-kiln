@@ -369,6 +369,44 @@ class ForgetModules(unittest.TestCase):
                 sys.modules.pop("extras.unrelated_fake", None)
 
 
+class AfcLib(unittest.TestCase):
+    """Newer AFC's afc_lib package: found in the checkout, reloaded."""
+    def setUp(self):
+        self.path = list(sys.path)
+    def tearDown(self):
+        sys.path[:] = self.path
+        for n in list(sys.modules):
+            if n.split('.')[0] == 'afc_lib':
+                del sys.modules[n]
+    def make(self, afc, value):
+        lib = os.path.join(afc, "lib", "src", "afc_lib")
+        os.makedirs(lib, exist_ok=True)
+        with open(os.path.join(lib, "__init__.py"), "w") as f:
+            f.write("")
+        with open(os.path.join(lib, "unit.py"), "w") as f:
+            f.write("VALUE = %r\n" % (value,))
+    def test_afc_without_the_package(self):
+        with tempfile.TemporaryDirectory() as d:
+            # what git leaves behind when it goes back to an older AFC
+            os.makedirs(os.path.join(d, "lib", "src", "afc_lib", "__pycache__"))
+            self.assertFalse(afc_kiln._add_afc_lib(d))
+            self.assertEqual(sys.path, self.path)
+    def test_the_checkout_in_use_wins_after_a_restart(self):
+        import importlib
+        with tempfile.TemporaryDirectory() as a, \
+                tempfile.TemporaryDirectory() as b:
+            for d, value in ((a, "first"), (b, "second"), (a, "the first again")):
+                self.make(d, value)
+                self.assertTrue(afc_kiln._add_afc_lib(d))
+                afc_kiln._forget_modules([])
+                importlib.invalidate_caches()
+                self.assertEqual(
+                    importlib.import_module("afc_lib.unit").VALUE, value)
+            self.assertEqual(len([p for p in sys.path if p.startswith(a)]), 1)
+            self.assertEqual(afc_kiln._forget_modules([]),
+                             ["afc_lib", "afc_lib.unit"])
+
+
 class DropIfsUnit(unittest.TestCase):
     """Another AFC unit in place of the IFS: plugin.cfg's IFS unit sections go."""
     CFG = """

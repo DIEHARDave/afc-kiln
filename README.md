@@ -65,6 +65,10 @@ own; that one is left as it is.
 Don't run AFC's `install-afc.sh` on Kiln: Klipper is read-only there, and
 this plugin does its job (module paths, config).
 
+Newer AFC versions keep part of their code in a Python package, `afc_lib`,
+which AFC's own installer adds to Klipper's Python. Here it comes with the
+AFC checkout, and the plugin makes it known to Klipper.
+
 ### Coming from AFCLite
 
 Both plugins make the AFC object and `CHANGE_TOOL`, so they can't run
@@ -132,6 +136,14 @@ AFC and Kiln both have an endless-spool feature; with this plugin AFC does the c
 - **Kiln's auto-refill:** while `auto_runout` is on, Kiln's own refill swap is skipped (it would swap as soon as the slot reads empty, and the tail can't be pulled back then). Its `IFS_AUTO_REFILL ENABLE=` switch doesn't matter to AFC; only `MATCH=` is used. Set `auto_runout: False` in `[AFC_IFS IFS]` to use only AFC runout lanes; Kiln's refill then runs as on a printer without AFC, and both may act on the same runout, so keep `IFS_AUTO_REFILL ENABLE=0` then.
 - After the change, the empty lane's tools move to the new lane, in AFC and in Kiln's tool map.
 
+## Loading a lane while paused
+
+When you load a lane while the print is paused, the head goes back to the
+purge box and AFC keeps the saved position for `RESUME`. This is the one thing
+the plugin changes in AFC: without it, AFC goes back to the print after the
+load. The hot nozzle waits on the part, and `RESUME` prints on almost without
+filament.
+
 ## Spoolman
 
 AFC keeps a Spoolman spool per lane (`SET_SPOOL_ID`, the AFC panels,
@@ -181,6 +193,9 @@ python3 tests/emu_kiln_afc.py --klipper ~/kiln-klipper \
     --python ~/klippy-test-env/bin/python
 ```
 
+`tests/emu_kiln_pause.py` takes the same options. It loads lanes while a print
+is paused, with Kiln's own pause and resume macros, and checks every move.
+
 `python3 tests/emu_kiln_ff_unit.py` runs the plugin with another AFC unit
 (an emulated BoxTurtle, `Zmod_Emulator/klipper/ff_unit_sim.py` from the
 workspace, `--sim`) and Kiln's `ifs.py` and `adc_filament_sensor.py` from a
@@ -188,6 +203,9 @@ kiln-os checkout (`--kiln`); see its `--help`.
 
 `python3 tests/test_bootstrap.py` checks the afclite removal and the AFC
 checkout following `AFC_COMMIT` on their own (no Klipper).
+
+`KILN_EMU_WORK` (work folder) and `KILN_EMU_PORT` let `emu_kiln_afc.py` and
+`emu_kiln_pause.py` run side by side, each with its own `--klipper` copy.
 
 Linux (WSL works). Uses Kiln's `ifs.py` from `tests/kiln_files` and
 KILN_IFSJacker's `fake_ifs.py` and `kiln_test_probe.py`.

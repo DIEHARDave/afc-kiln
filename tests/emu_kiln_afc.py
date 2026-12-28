@@ -26,9 +26,10 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 PLUGIN = os.path.dirname(HERE)
-WORK = os.path.expanduser("~/kiln_afc_test")
-LINK = "/tmp/ifs_afc"
-MOONRAKER_PORT = 7139
+# Another folder and port (and --klipper) let runs go side by side
+WORK = os.path.expanduser(os.environ.get("KILN_EMU_WORK", "~/kiln_afc_test"))
+LINK = os.path.join(WORK, "ifs")
+MOONRAKER_PORT = int(os.environ.get("KILN_EMU_PORT", "7139"))
 # Lines `remove <slot>` / `insert <slot>` for the fake IFS (emu_fake_ifs.py)
 IFS_CTL = os.path.join(WORK, "ifs_ctl")
 # afc_kiln's afclite spool hand-over (AFC_IFS SEED_SUFFIX next to AFC.var)
@@ -79,7 +80,10 @@ class MoonrakerStub(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(n)
         if self.path.startswith('/server/spoolman/proxy'):
             q = urllib.parse.parse_qs(body.decode())
-            sid = int(q.get('path', ['/v1/spool/0'])[0].rsplit('/', 1)[1])
+            path = q.get('path', ['/v1/spool/0'])[0]
+            if path == '/v1/info':
+                return self._send({'version': '0.22.1'})
+            sid = int(path.rsplit('/', 1)[1])
             if sid not in SPOOLS:
                 self.send_response(404)
                 self.end_headers()
@@ -156,6 +160,10 @@ pause_on_runout: True
 
 [emu_head_sensor]
 """
+
+# More Klipper test modules (name: file) and the checks to run, for
+# emu_kiln_pause.py
+MORE_LINKS = {}
 
 def plugin_cfg(args):
     text = open(os.path.join(PLUGIN, "plugin.cfg")).read()
@@ -552,6 +560,7 @@ def main():
              "afc_kiln.py": os.path.join(PLUGIN, "extras", "afc_kiln.py"),
              "spoolman_slots.py": os.path.join(HERE, "kiln_files", "spoolman_slots.py"),
              "emu_head_sensor.py": os.path.join(HERE, "emu_head_sensor.py")}
+    links.update(MORE_LINKS)
     for name, target in links.items():
         path = os.path.join(extras, name)
         if os.path.lexists(path):
