@@ -3,13 +3,18 @@
 > **Parts:** the printers, boards, readers and other gear that go with this project are listed at [projects.die-hard.net/gear](https://projects.die-hard.net/gear) (Amazon affiliate links).
 
 [AFC-Klipper-Add-On](https://github.com/AFCProject/AFC-Klipper-Add-On) (the AFC Project)
-on Kiln OS, with the AD5X IFS as an AFC unit. **Testing release: running
-on one AD5X since 2026-11-08 (idle changes, two-color prints, Spoolman).
-Reports welcome in [Issues](https://github.com/DIEHARDave/afc-kiln/issues).**
+on Kiln OS. One plugin for two printers:
+
+| Printer | What AFC manages | State |
+|---|---|---|
+| Flashforge AD5X | The IFS as an AFC unit | Testing release: running on one AD5X since 2026-11-08 (idle changes, two-color prints, Spoolman) |
+| [Snapmaker U1](#snapmaker-u1-experimental) | The four heads as AFC lanes | **Experimental**: tested on one U1 on 2026-12-28. Kiln OS for the U1 is itself still being ported |
+
+Reports welcome in [Issues](https://github.com/DIEHARDave/afc-kiln/issues).
 Replaces [KILN_AFCLite](https://github.com/DIEHARDave/KILN_AFCLite):
 enabling this plugin disables and deletes afclite ([below](#coming-from-afclite)).
 
-AFC owns the tool changes (T0-T3, `CHANGE_TOOL`, `TOOL_UNLOAD`,
+On the AD5X, AFC owns the tool changes (T0-T3, `CHANGE_TOOL`, `TOOL_UNLOAD`,
 `LANE_UNLOAD`, runout lanes, stats, the AFC panels). Kiln's IFS commands do
 the filament work: `IFS_LOAD`, `IFS_UNLOAD`, `IFS_SWAP` (mid-print changes),
 `IFS_EJECT`. Lane material and color stay in step with Kiln's
@@ -45,10 +50,7 @@ or unload homes the printer first when it isn't homed (AFC's `auto_home`;
 set `auto_home: False` under `[AFC]` in local.cfg to get AFC's "Please
 home printer" error instead).
 
-**Snapmaker U1: restart every HelixScreen once after enabling the plugin**, the
-one on the printer (`/etc/init.d/S70helixscreen restart`) and any on a computer
-that shows this printer, then `RESTART` Klipper. A HelixScreen that was already
-running doesn't notice AFC and overwrites the lane data that OrcaSlicer reads.
+On a Snapmaker U1, see [its own section](#snapmaker-u1-experimental) too.
 
 ## Updates
 
@@ -114,9 +116,60 @@ console and a warning in Fluidd/Mainsail. Reboot the printer (or
 message says to rename the section by hand. Macros or dashboards that
 read `printer.kiln_afc` need `printer.afc_kiln`.
 
+## Snapmaker U1 (experimental)
+
+Each head with its side feeder is an AFC lane, `e0` to `e3` for `T0` to `T3`.
+The U1's own feeder and macros do the loads, unloads and head changes. AFC adds
+its panels in Mainsail, Fluidd and HelixScreen, a Spoolman spool per head, and a
+runout lane, so another head can take over. It adds no colors.
+
+**Install:**
+
+1. Install the plugin as [above](#install). Kiln's plugin list offers it for the
+   AD5X only, so clone it.
+2. With [LaneTag for Klipper](https://github.com/DIEHARDave/lanetag-klipper),
+   update that to v0.19.0 or later first. Older versions don't know AFC on the
+   U1 and keep the heads' spools to themselves.
+3. `ENABLE_PLUGIN NAME=afc`.
+4. Restart every HelixScreen once: the one on the printer
+   (`/etc/init.d/S70helixscreen restart`) and any on a computer that shows this
+   printer. Then `RESTART` Klipper. A HelixScreen that was already running
+   doesn't notice AFC and overwrites the lane data that OrcaSlicer reads.
+
+**Loading:** `TOOL_LOAD LANE=e0` and `TOOL_UNLOAD LANE=e0`, the AFC panels, or
+the U1's own load and unload. AFC notices the U1's.
+
+**Filament map:** a map sent with the print (Snapmaker Orca) counts for that
+print. AFC's own map comes back afterwards.
+
+**Runout:** when the spool runs out, AFC says that the feeder ran empty and the
+print goes on with the filament left in the tube, which can take several
+minutes. When the end reaches the head:
+
+- with a runout lane set (`SET_RUNOUT LANE=e0 RUNOUT=e1`), that head takes over;
+- without one, the print pauses. Push new filament into the same feeder, then
+  `TOOL_LOAD LANE=e0` and `RESUME`. The tube stays on.
+
+Don't push new filament in before the pause: the U1 refuses it while the head
+still sees the old one.
+
+**Spools:** LaneTag puts the spool from a tag on the head's lane. Without
+LaneTag, set it in an AFC panel or with `SET_SPOOL_ID`. AFC refuses a spool
+that has no remaining weight in Spoolman.
+
+**Known:** AFC goes on showing the runout message after the print has resumed.
+It means nothing then; `AFC_CLEAR_MESSAGE` removes it.
+
+**Remove:** `DISABLE_PLUGIN NAME=afc`, then restart every HelixScreen as above.
+Klipper's settings and commands are then the same as before. The plugin's folder
+and `config/AFC/AFC.var.unit` stay; `REMOVE_PLUGIN NAME=afc` deletes the folder.
+
+Not tested on a real U1: another head taking over at a runout, and a tool change
+that fails in a print. Both pass on a simulated U1.
+
 ## Options
 
-`[AFC_IFS IFS]` in local.cfg. `afc_ifs/AFC_IFS.py` is the shared IFS unit for Kiln OS and Zmod (Kiln and Zmod backends), proposed for AFC itself; until AFC ships it, this plugin carries a copy.
+These are for the AD5X. `[AFC_IFS IFS]` in local.cfg. `afc_ifs/AFC_IFS.py` is the shared IFS unit for Kiln OS and Zmod (Kiln and Zmod backends), proposed for AFC itself; until AFC ships it, this plugin carries a copy.
 
 | Option | Default | |
 |---|---|---|
@@ -136,6 +189,8 @@ read `printer.kiln_afc` need `printer.afc_kiln`.
 | `load_cmd`, `unload_cmd`, `swap_cmd`, `eject_cmd` | `IFS_LOAD SLOT={slot}`, ... | Commands per move |
 
 ## Runout and endless spool
+
+This is the AD5X; for the U1 see [its section](#snapmaker-u1-experimental).
 
 AFC and Kiln both have an endless-spool feature; with this plugin AFC does the change and Kiln's stays out of it.
 
@@ -209,9 +264,7 @@ Tested in an emulator only (a simulated BoxTurtle), not with a real unit yet.
 
 ## How the plugin is laid out
 
-The AD5X is the supported printer. The Snapmaker U1 part is still being tested
-on a real U1. What every printer needs is kept apart from what
-one printer needs:
+What every printer needs is kept apart from what one printer needs:
 
 | | Every printer | AD5X | Snapmaker U1 |
 |---|---|---|---|

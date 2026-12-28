@@ -1,8 +1,8 @@
 # Plan: one afc-kiln plugin for every Kiln OS printer
 
-Status: 2026-12-28. Phases 1 to 3 are done (not released): the AD5X part is
-separate, and the U1 part works on the simulator, with spools from LaneTag's
-tag reads. Phase 4, the real U1, has started: see "Found on the real U1".
+Status: 2026-12-28. Phases 1 to 4 are done: the AD5X part is separate (released
+in v0.4.2), and the U1 part works on the simulator and on a real U1 (see "Found
+on the real U1"). Phase 5, the release, is prepared but not pushed.
 
 ## Goal
 
@@ -19,7 +19,7 @@ to do with the AD5X.
 
 | Printer | What AFC manages | State |
 |---|---|---|
-| AD5X | The IFS as an AFC unit, or another AFC unit through `AFC_FF` | Released (v0.4.1) |
+| AD5X | The IFS as an AFC unit, or another AFC unit through `AFC_FF` | Released (v0.4.2) |
 | Snapmaker U1 | The four heads and their side feeders, as standalone AFC lanes | First new printer |
 | FLSUN T1, V400 | An added AFC unit (BoxTurtle, NightOwl, ...). Without one there is nothing to manage | Second; the T1 code exists in deltakit-afc |
 | Creator 5 | The four tools as standalone lanes | Later; its tool change and filament handling in Kiln are still in progress |
@@ -295,7 +295,11 @@ without a decision.
    **Done 2026-12-28** (findings above; the runout needed a change).
    *Done when:* all of these pass, and removing the plugin leaves the U1 as it
    was.
-5. **Release.** README per printer, `snapmaker,u1` in `devices`, the Kiln plugin
+5. **Release.** *Prepared 2026-12-28, not pushed:* v0.4.2 is merged in, the README
+   has a U1 section, and all AD5X and U1 tests pass, also a head change that
+   fails in a print (`failed_change`). LaneTag's `u1-afc` branch has to be
+   released with it (v0.19.0). Kiln's plugin list can name the U1 only when
+   Kiln OS knows that printer; until then U1 owners clone the plugin. README per printer, `snapmaker,u1` in `devices`, the Kiln plugin
    list entry, a tag marked experimental for the U1.
 6. **T1 and V400.** The FLSUN part on the simulator, then with a real unit.
 7. **Creator 5**, once Kiln's own tool handling there has settled.

@@ -1,6 +1,6 @@
 {
   "name": "afc",
-  "description": "AFC-Klipper-Add-On with the AD5X IFS as an AFC unit; Kiln does the loads, unloads and swaps",
+  "description": "AFC-Klipper-Add-On with the AD5X IFS as an AFC unit, or the Snapmaker U1's four heads as lanes (experimental); the printer does the loads, unloads and swaps",
   "version": "0.4.2",
   "author": "DIEHARDave",
   "url": "https://github.com/DIEHARDave/afc-kiln",

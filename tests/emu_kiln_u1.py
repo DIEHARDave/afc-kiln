@@ -356,6 +356,31 @@ def s_paused_load(u):
     resume(u, 0)
 
 
+def s_failed_change(u):
+    """A head change to an empty head fails in a print: RESUME waits until
+    that head is loaded"""
+    u.mark_loaded(0)
+    u.filament(1, 'out')
+    check("head 1 is empty", u.api.until(
+        lambda: not u.lane(1).get('load') and not u.lane(1).get('tool_loaded'),
+        20), u.lane(1))
+    u.api.gcode("G28")
+    u.print_file("failed.gcode", "T0\nM109 S200\n" + START + lines(3)
+                 + "T1\nM109 S200\n" + START + lines(40))
+    check("the change to the empty head pauses the print", u.api.until(
+        lambda: u.state() == 'paused', 120), (u.state(), u.head()))
+    err = u.api.gcode("RESUME", 100)
+    check("RESUME is refused and names the lane", err and "e1" in err
+          and u.state() == 'paused', (err, u.state(), u.head()))
+    u.filament(1, 'in')
+    check("new filament is in", u.api.until(
+        lambda: u.lane(1).get('load'), 60), (u.lane(1), u.feeder(1)))
+    err = u.api.gcode("CHANGE_TOOL LANE=e1")
+    check("the head is loaded", not err and u.lane(1).get('tool_loaded'),
+          (err, u.lane(1), u.api.get('AFC', 'message')))
+    resume(u, 1)
+
+
 def s_map(u):
     """Snapmaker Orca's filament-to-head map: for that print only"""
     u.mark_loaded(*HEADS)
