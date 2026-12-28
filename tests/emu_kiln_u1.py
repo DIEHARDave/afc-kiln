@@ -259,20 +259,55 @@ def s_runout_lane(u):
           u.api.until(lambda: not u.lane(1).get('tool_loaded'), 10), u.lane(1))
 
 
-def s_runout_refill(u):
-    """Feeder empty, rest pulled out, new filament in and loaded on the U1"""
+def s_runout_refill(u, load="AUTO_FEEDING EXTRUDER=0 LOAD=1"):
+    """The spool ends, new filament goes in and is loaded on the U1"""
     s_feeder_empty(u)
-    u.filament(0, 'out')
     check("the lane is empty",
           u.api.until(lambda: not u.lane(0).get('tool_loaded'), 15), u.lane(0))
     u.filament(0, 'in')
     check("the feeder takes it", u.api.until(
         lambda: u.feeder(0).get('channel_state') == 'preload_finish', 40), u.feeder(0))
-    err = u.api.gcode("AUTO_FEEDING EXTRUDER=0 LOAD=1")
-    check("the U1 loads head 0", not err, err)
+    err = u.api.gcode(load)
+    check(load, not err, err)
     check("the lane is loaded",
           u.api.until(lambda: u.lane(0).get('tool_loaded'), 15), u.lane(0))
     resume(u, 0)
+
+
+def s_runout_refill_afc(u):
+    """The spool ends, new filament goes in and is loaded by AFC"""
+    s_runout_refill(u, "TOOL_LOAD LANE=e0")
+
+
+def s_refuse(u):
+    """Why the print has to use up the tube: the U1 takes no new filament
+    while the head's switch sees the old"""
+    u.mark_loaded(0)
+    u.filament(0, 'end')
+    check("the feeder is empty", u.api.until(
+        lambda: u.feeder(0).get('filament_detected') is False, 10), u.feeder(0))
+    u.filament(0, 'loaded')     # at the port and still at the head
+    check("the feeder refuses new filament", u.api.until(
+        lambda: u.feeder(0).get('channel_error') == 'residual_filament', 20),
+        u.feeder(0))
+
+
+def s_tail_change(u):
+    """Head changes while the last filament is in the tube"""
+    u.mark_loaded(0, 1)
+    u.api.gcode("G28")
+    u.print_file("tail.gcode", "T0\nM109 S200\n" + START + lines(3)
+                 + "T1\nM109 S200\n" + START + lines(3)
+                 + "T0\nM109 S200\n" + START + lines(40))
+    check("printing on head 0", u.printing(0), (u.state(), u.head()))
+    u.filament(0, 'end')
+    check("printing on head 1", u.printing(1), (u.state(), u.head()))
+    check("back on head 0, printing", u.printing(0),
+          (u.state(), u.head(), u.api.get('AFC', 'message')))
+    check("its lane is still loaded", u.lane(0).get('tool_loaded'), u.lane(0))
+    u.filament(0, 'out')
+    check("the print pauses when the head runs empty",
+          u.api.until(lambda: u.state() == 'paused', 20), u.state())
 
 
 def resume(u, head):
@@ -286,16 +321,22 @@ def resume(u, head):
 
 
 def s_feeder_empty(u):
-    """The spool ends behind the feeder: pause while the tube is still full"""
+    """The spool ends behind the feeder: the print uses up the tube, then pauses"""
     u.mark_loaded(0)
     u.api.gcode("G28")
     u.print_file("feeder.gcode", "T0\nM109 S200\n" + START + lines(40))
     check("printing", u.printing(0), u.state())
     u.filament(0, 'end')
-    check("the print pauses", u.api.until(lambda: u.state() == 'paused', 20),
-          (u.state(), u.lane(0).get('load'), u.feeder(0)))
-    check("the head still has filament",
-          u.api.get('filament_motion_sensor e0_filament', 'filament_detected'))
+    check("AFC says so", u.api.until(
+        lambda: any("ran empty" in o for o in u.api.out), 15), u.feeder(0))
+    check("the print goes on with the tube", not u.api.until(
+        lambda: u.state() != 'printing', 10) and u.lane(0).get('tool_loaded')
+        and not u.api.get('AFC', 'error_state'), (u.state(), u.lane(0)))
+    check("said once", sum("ran empty" in o for o in u.api.out) == 1)
+    u.filament(0, 'out')
+    check("the print pauses when the head runs empty",
+          u.api.until(lambda: u.state() == 'paused', 20),
+          (u.state(), u.lane(0)))
 
 
 def s_paused_load(u):

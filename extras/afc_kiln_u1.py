@@ -5,8 +5,10 @@
 #
 #   - filament that runs out at the head: AFC only acts on a lane it loaded
 #     itself since Klipper started, and otherwise prints on without filament;
-#   - the feeder of the head in use runs empty and there is no runout lane:
-#     the print pauses while the tube is still full;
+#   - the feeder of the head in use runs empty: a message, and the print goes
+#     on until the filament ends at the head. The U1 takes no new filament
+#     while the head's switch sees any, so a pause at the feeder would leave a
+#     full tube that has to come out by hand;
 #   - a load made on the U1 (screen, AUTO_FEEDING) marks AFC's lane loaded;
 #   - material, color and vendor set on the U1 (screen, RFID tag) go into
 #     AFC's lane, and AFC doesn't write its empty values over them;
@@ -22,7 +24,7 @@
 import logging
 
 POLL = 1.
-FEEDER_EMPTY_POLLS = 2      # in a row, before the print pauses
+FEEDER_EMPTY_POLLS = 2      # in a row, before it is said
 DIFFERENT_POLLS = 5         # in a row, before the U1 gets the lane's spool again
 OUT_POLLS = 2               # in a row, before a lane without filament is cleared
 DEFAULT_SUB_TYPE = 'Basic'  # the U1's name for a filament without one
@@ -160,21 +162,20 @@ class U1Part:
                 lane.status = before
 
     def _check_feeder(self, lane, feeder):
+        """Only a message: the runout itself is at the head (_runout)"""
         ext = lane.extruder_obj
-        if (feeder.get('filament_detected') is not False
-                or lane.runout_lane is not None     # it takes over at the head
-                or not lane.tool_loaded or not ext.on_shuttle()
+        if feeder.get('filament_detected') is not False:
+            self.feeder_empty.pop(lane.name, None)
+            return
+        if (not lane.tool_loaded or not ext.on_shuttle()
                 or self.afc.in_toolchange or self.afc.error_state
                 or not self.afc.function.is_printing()):
-            self.feeder_empty.pop(lane.name, None)
             return
         n = self.feeder_empty[lane.name] = (
             self.feeder_empty.get(lane.name, 0) + 1)
-        if n != FEEDER_EMPTY_POLLS:
-            return
-        self._say("The feeder of %s ran empty" % lane.name)
-        self.reactor.register_callback(
-            lambda e: lane._perform_pause_runout(gcmd="callback"))
+        if n == FEEDER_EMPTY_POLLS:
+            self._say("The feeder of %s ran empty: printing on with the "
+                      "filament left in its tube" % lane.name)
 
     def _check_left_empty(self, lane, feeder):
         """The head a runout lane took over from: AFC keeps it loaded, and a

@@ -116,7 +116,7 @@ U1_AFC bridge fixed on PAXX.
 | Loads made on the screen or feeder mark the AFC lane loaded | Kept, and unloads too: the head's switch still sees the tip after the U1's unload |
 | Spool, material and color from the head's tag reach the lane | Keep the behavior, new source: lanetag-klipper (below) |
 | Head runout pauses, or switches to the runout lane | Kept. AFC still ignores it for every lane it has not loaded since Klipper started, and prints on without filament |
-| Empty side feeder pauses when there is no runout lane | Kept |
+| Empty side feeder pauses when there is no runout lane | Dropped after the test on the real U1: a message only, and the print goes on until the filament ends at the head |
 | Orca's or the screen's filament-to-head choice for a print | Kept, rewritten to use AFC's own mapping. AFC's version reads the choice 5 seconds after the start, so the first heads can be wrong, and keeps it for later prints |
 | SpoolLink support | Drop; Kiln has no SpoolLink |
 | `install.sh` and PAXX paths | Drop; Kiln installs plugins |
@@ -211,13 +211,14 @@ prints), so there is no patch.
 - Runout with the filament cut before the feeder: the print pauses by itself, a
   reload with `TOOL_LOAD` and `RESUME` work, and the print finishes. The spool
   comes back to the lane from its tag.
-- **To fix:** that pause comes when the feeder runs empty, with the tube still
+- That pause came when the feeder ran empty, with the tube still
   full. The U1 refuses new filament while the head's switch sees any
   (`residual_filament`), its unload backs the strand out only about 40 mm, and
   the end is by then inside the feeder. The strand had to be pulled out at the
-  head with the tube off. Better: print on until the end passes the head's
-  switch and pause there, as `tail_runout` does on the AD5X. The simulator
-  missed this because its test takes the old strand out by itself.
+  head with the tube off. The print now goes on until the end passes the head's
+  switch and pauses there, as `tail_runout` does on the AD5X. The simulator
+  missed this because its test took the old strand out by itself; it now also
+  checks that the feeder refuses. Still to be repeated on the real U1.
 - AFC keeps showing the runout message after the print has resumed and
   finished, although its error state is cleared.
 
