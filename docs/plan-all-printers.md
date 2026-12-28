@@ -218,7 +218,10 @@ prints), so there is no patch.
   head with the tube off. The print now goes on until the end passes the head's
   switch and pauses there, as `tail_runout` does on the AD5X. The simulator
   missed this because its test took the old strand out by itself; it now also
-  checks that the feeder refuses. Still to be repeated on the real U1.
+  checks that the feeder refuses. Repeated on
+  the real U1 with 5b094b4: 9 minutes of printing from the tube, a pause at the
+  head, and the new filament went in, loaded and printed on with the tube left
+  in place.
 - AFC keeps showing the runout message after the print has resumed and
   finished, although its error state is cleared.
 
