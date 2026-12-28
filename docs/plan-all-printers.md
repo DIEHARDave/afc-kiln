@@ -205,6 +205,21 @@ prints), so there is no patch.
   simulator tests ran without HelixScreen and missed this.
 - Not AFC: head 3 often needs a second pick-up. It did so before AFC was
   installed, and with the U1's own `PICK_EXTRUDER2`.
+- Prints pass: one color, a four-filament file mapped to three heads, and a
+  cube on all four heads. No AFC errors or pauses, and Spoolman is charged per
+  head.
+- Runout with the filament cut before the feeder: the print pauses by itself, a
+  reload with `TOOL_LOAD` and `RESUME` work, and the print finishes. The spool
+  comes back to the lane from its tag.
+- **To fix:** that pause comes when the feeder runs empty, with the tube still
+  full. The U1 refuses new filament while the head's switch sees any
+  (`residual_filament`), its unload backs the strand out only about 40 mm, and
+  the end is by then inside the feeder. The strand had to be pulled out at the
+  head with the tube off. Better: print on until the end passes the head's
+  switch and pause there, as `tail_runout` does on the AD5X. The simulator
+  missed this because its test takes the old strand out by itself.
+- AFC keeps showing the runout message after the print has resumed and
+  finished, although its error state is cleared.
 
 ### Extra lanes on the U1
 
