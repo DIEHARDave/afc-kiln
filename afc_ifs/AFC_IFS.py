@@ -2291,6 +2291,9 @@ class afcIFS(afcUnit):
                                      pause=self.afc.function.in_print(), gcmd=gcmd)
             return False
         swap = self.swap_from is not None
+        # A swap can fail in the old lane's unload as well
+        what = (f"IFS change from {self.swap_from} to {cur_lane.name}" if swap
+                else f"IFS load of {cur_lane.name}")
         self.swap_from = None
         slot = self.slot_of(cur_lane)
         ok, err = self.backend.load(cur_lane, swap)
@@ -2300,7 +2303,7 @@ class afcIFS(afcUnit):
             ok, err = False, f"{self.backend.name} reports slot {head or 'none'} in the toolhead"
         if not ok:
             self.afc.error.handle_lane_failure(cur_lane,
-                                               f"IFS load of {cur_lane.name} failed: {err}",
+                                               f"{what} failed: {err}",
                                                pause=self.afc.function.in_print(), gcmd=gcmd)
             self.sync_tool(head, now=True, gcmd=gcmd)
             return False

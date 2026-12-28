@@ -7,6 +7,8 @@ import json
 class EmuMoves:
     def __init__(self, config):
         self.printer = config.get_printer()
+        # Batch mode ends klippy at the first console error; a printer goes on
+        self.printer.lookup_object('gcode').is_fileinput = False
         self.file = open(config.get('file'), "w", buffering=1)
         self.printer.lookup_object('gcode').register_command(
             "TEST_GCODE_MODE", self.cmd_TEST_GCODE_MODE)

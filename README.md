@@ -147,10 +147,24 @@ AFC and Kiln both have an endless-spool feature; with this plugin AFC does the c
 ## Loading a lane while paused
 
 When you load a lane while the print is paused, the head goes back to the
-purge box and AFC keeps the saved position for `RESUME`. This is the one thing
-the plugin changes in AFC: without it, AFC goes back to the print after the
-load. The hot nozzle waits on the part, and `RESUME` prints on almost without
-filament.
+purge box and AFC keeps the saved position for `RESUME`. Without this change
+to AFC, it goes back to the print after the load. The hot nozzle waits on the
+part, and `RESUME` prints on almost without filament.
+
+## After a failed tool change
+
+When a tool change fails in a print, the print pauses. `RESUME` is refused
+until the lane the print asked for is in the toolhead: without this change to
+AFC, it would print on with the old lane, which may be cut already.
+
+1. Fix the cause (a jam, a stuck lane).
+2. Load the lane: `CHANGE_TOOL LANE=<lane>`, or Kiln's own load. The message
+   from `RESUME` names it.
+3. `RESUME`.
+
+To use another lane instead, give it the print's tool first
+(`SET_MAP LANE=lane1 MAP=T2`) and load it. `RESUME FORCE=1` goes on with
+whatever is in the toolhead.
 
 ## Spoolman
 
@@ -219,7 +233,7 @@ With `--kiln ~/kiln-os` (a kiln-os checkout, v1.3.0 or later) Kiln's own plugin
 manager loads the plugin in that test, as on a printer.
 
 `tests/emu_kiln_pause.py` takes the same options, without `--kiln`. It loads lanes while a print
-is paused, with Kiln's own pause and resume macros, and checks every move.
+is paused and after a tool change that failed, with Kiln's own pause and resume macros, and checks every move.
 
 `python3 tests/emu_kiln_ff_unit.py` runs the plugin with another AFC unit
 (an emulated BoxTurtle, `Zmod_Emulator/klipper/ff_unit_sim.py` from the

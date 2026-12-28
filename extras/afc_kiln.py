@@ -17,8 +17,9 @@
 # (PRINTER_PARTS; afc_kiln_ifs.py for the AD5X, afc_kiln_u1.py for the
 # Snapmaker U1) and settings (printers/).
 #
-# One thing changes in AFC: a lane loaded while the print is paused leaves
-# the saved position to RESUME (_restore_pos).
+# Two things change in AFC: a lane loaded while the print is paused leaves
+# the saved position to RESUME (_restore_pos), and after a tool change that
+# failed in a print RESUME waits for the right lane (_resume).
 #
 # Since plugin API 1.7 Kiln loads both folders itself (plugin.json
 # module_dirs; AFC is a git submodule at the tested commit). The bridge
@@ -269,7 +270,12 @@ class KilnAFC:
         self.dropped = self.part.adapt_config(config)
         self._orig_load_object = printer.load_object
         printer.load_object = self.load_object
+        # The tool change that failed in this print: (tool, lane name)
+        self.failed_change = None
         printer.register_event_handler('klippy:connect', self._connect)
+        # SDCARD_PRINT_FILE sends it: another print
+        printer.register_event_handler('virtual_sdcard:reset_file',
+                                       self._forget_failed_change)
         logging.info("afc_kiln: AFC modules from %s", ", ".join(self.dirs))
         self.part.load_first(config)
 
@@ -278,6 +284,54 @@ class KilnAFC:
         if self.afc is not None:
             self._afc_restore_pos = self.afc.restore_pos
             self.afc.restore_pos = self._restore_pos
+            self._afc_change_tool = self.afc.CHANGE_TOOL
+            self.afc.CHANGE_TOOL = self._change_tool
+            # PREP makes this the RESUME command
+            self._afc_resume = self.afc.error.cmd_AFC_RESUME
+            self.afc.error.cmd_AFC_RESUME = self._resume
+
+    def _forget_failed_change(self):
+        self.failed_change = None
+
+    def _change_tool(self, cur_lane, *args, **kwargs):
+        """AFC's CHANGE_TOOL, remembering a change the print asked for that
+        didn't bring its lane into the toolhead."""
+        function = self.afc.function
+        from_print = function.in_print() and not function.is_paused()
+        try:
+            return self._afc_change_tool(cur_lane, *args, **kwargs)
+        finally:
+            if from_print:
+                self.failed_change = (
+                    None if self.afc.current == cur_lane.name else
+                    (getattr(cur_lane, 'current_map', None), cur_lane.name))
+
+    def _in_toolhead(self, name):
+        """After an error AFC doesn't follow the IFS until RESUME, so a slot
+        loaded with Kiln's own command or screen is only in Kiln's status."""
+        if self.afc.current == name:
+            return True
+        unit = getattr(self.afc.lanes.get(name), 'unit_obj', None)
+        slot = getattr(unit, 'slots_by_lane', {}).get(name)
+        return bool(slot) and unit.status().get('head_slot') == slot
+
+    def _resume(self, gcmd):
+        """AFC's RESUME clears the error and goes on with whatever is in the
+        toolhead. After a failed change that is the old lane, maybe cut
+        already, so refuse until the lane the print asked for is loaded (or
+        the lane its tool is mapped to by now)."""
+        if (self.failed_change is not None and self.afc.function.is_paused()
+                and not gcmd.get_int('FORCE', 0)):
+            tool, name = self.failed_change
+            want = self.afc.tool_cmds.get(tool) or name
+            if not self._in_toolhead(want):
+                raise gcmd.error(
+                    "RESUME: the change to %s failed, it is not in the "
+                    "toolhead. Load it first: CHANGE_TOOL LANE=%s, then "
+                    "RESUME. To print on without it: RESUME FORCE=1"
+                    % (want, want))
+        self._afc_resume(gcmd)
+        self.failed_change = None
 
     def _restore_pos(self, move_z_first=True):
         """AFC goes back to the print after every tool change, also after one
