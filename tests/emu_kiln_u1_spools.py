@@ -46,13 +46,16 @@ class Spool:
         if known:
             api = SPOOLMAN + '/api/v1/'
             maker = http(api + 'vendor', {'name': vendor})
+            # weight=None: Spoolman doesn't know the spool's weight
             filament = http(api + 'filament', {
                 'name': name, 'vendor_id': maker['id'], 'material': material,
                 'color_hex': color, 'density': 1.24, 'diameter': 1.75,
-                'weight': 1000, 'settings_extruder_temp': 215})
+                'settings_extruder_temp': 215,
+                **({} if weight is None else {'weight': 1000})})
             self.id = http(api + 'spool', {
-                'filament_id': filament['id'], 'initial_weight': 1000,
-                'remaining_weight': weight,
+                'filament_id': filament['id'],
+                **({} if weight is None else {'initial_weight': 1000,
+                                              'remaining_weight': weight}),
                 'extra': {'card_uids': json.dumps(
                     ''.join('%02X' % b for b in self.uid))}})['id']
 
@@ -184,30 +187,49 @@ def s_swap(u):
 
 
 def s_unknown(u):
-    """Tags whose spool AFC refuses: new in Spoolman (LaneTag adds it, and
-    the tag has no weight), and used up"""
+    """A tag that is new in Spoolman and has no weight (LaneTag adds the
+    spool with 1000 g), and spools AFC refuses: no weight, and used up"""
     a = Spool()
     new = Spool('PETG', color=COLORS[2], known=False)
     empty = Spool(color=COLORS[3], weight=0)
-    u.swap_in({0: a, 1: new, 2: empty})
+    bare = Spool('PETG', color=COLORS[1], weight=None)
+    u.swap_in({0: a, 1: new, 2: empty, 3: bare})
     u.same(0, a)
-    check("the tag's own material on the lane", u.api.until(
-        lambda: u.view(1)['AFC'] == (None, 'PETG', COLORS[2])
-        and u.view(1)['U1'][::2] == ('PETG', COLORS[2]), 30), u.view(1))
-    for n, why in ((1, 'no weight'), (2, 'no filament left')):
+    uid = ''.join('%02X' % b for b in new.uid)
+
+    def added():
+        return [s for s in http(SPOOLMAN + '/api/v1/spool')
+                if uid in s['extra'].get('card_uids', '')]
+    check("the new tag's spool is in Spoolman once",
+          u.api.until(lambda: len(added()) == 1, 30), added())
+    record = added()[0]
+    check("with 1000 g, and no weight on its filament",
+          record.get('remaining_weight') == 1000
+          and record['filament'].get('weight') is None, record)
+    new.id = record['id']
+    u.same(1, new, sub='Basic')
+    check("LaneTag says the weight is assumed", any(
+        '1000 g assumed' in o for o in u.api.out), u.api.out[-20:])
+    for n, why in ((2, 'no filament left'), (3, 'no weight')):
         check("head %d: %s" % (n, why), u.api.until(
             lambda: any('toolhead %d: AFC refuses' % (n + 1) in o and why in o
                         for o in u.api.out)
             and u.view(n)['AFC'][0] is None and u.view(n)['LaneTag'] is None, 20),
             u.view(n))
+    check("the known spool's weight is left alone",
+          http(SPOOLMAN + '/api/v1/spool/%d' % bare.id
+               ).get('remaining_weight') is None)
+    check("the tag's own material on that lane", u.api.until(
+        lambda: u.view(3)['AFC'] == (None, 'PETG', COLORS[1])
+        and u.view(3)['U1'][::2] == ('PETG', COLORS[1]), 30), u.view(3))
     # another spool's tag at the same head, without filament moving
-    u.tag(0, new)
+    u.tag(0, bare)
     u.api.gcode("FILAMENT_DT_UPDATE CHANNEL=0")
     u.gone(0)
     check("head 0 has that tag's material", u.api.until(
-        lambda: u.view(0)['AFC'][1:] == ('PETG', COLORS[2]), 20), u.view(0))
+        lambda: u.view(0)['AFC'][1:] == ('PETG', COLORS[1]), 20), u.view(0))
     u.api.until(lambda: False, 8)
-    check("and keeps it", u.view(0)['AFC'] == (None, 'PETG', COLORS[2])
+    check("and keeps it", u.view(0)['AFC'] == (None, 'PETG', COLORS[1])
           and u.view(0)['U1'][0] == 'PETG', u.view(0))
 
 

@@ -158,8 +158,10 @@ and Spoolman):
   over the spool's. The plugin writes the spool's again after five seconds.
 - AFC refuses a spool without a remaining weight. Kiln's LaneTag adds unknown
   tags to Spoolman by itself, and a tag that has no weight on it (OpenSpool)
-  gives such a spool. LaneTag says so; the lane has the tag's material and color
-  but no spool until a weight is set in Spoolman and the tag is read again.
+  gives no weight. With AFC, LaneTag adds such a spool with 1000 g and says
+  `1000 g assumed`. For a spool already in Spoolman without a weight, or with
+  nothing left, LaneTag gives the reason; the lane then has the tag's material and
+  color but no spool until the weight is set and the tag is read again.
 - On a new Moonraker database the AFC panels show "Error getting data from
   moonraker" once: AFC looks for its statistics, which don't exist yet.
 
