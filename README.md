@@ -225,7 +225,9 @@ kiln-os checkout (`--kiln`); see its `--help`.
 checkout following `AFC_COMMIT` on their own (no Klipper).
 
 `tests/emu_kiln_u1.py` runs one scenario (load, runout, filament map, ...) on
-Kiln's Snapmaker U1 in kiln-sim; its `--help` says what it needs.
+Kiln's Snapmaker U1 in kiln-sim; the text at its top says what it needs.
+`tests/emu_kiln_u1_spools.py` does the same for tagged spools, with LaneTag for
+Klipper, a real Moonraker and a Spoolman of its own.
 `python3 tests/test_u1.py` checks the U1 part without Klipper, and that
 `printers/u1.cfg` still matches the pinned AFC.
 

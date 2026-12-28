@@ -1,7 +1,8 @@
 # Plan: one afc-kiln plugin for every Kiln OS printer
 
-Status: 2026-12-28. Phases 1 and 2 are done (not released): the AD5X part is
-separate, and the U1 part works on the simulator. Nothing has run on a real U1.
+Status: 2026-12-28. Phases 1 to 3 are done (not released): the AD5X part is
+separate, and the U1 part works on the simulator, with spools from LaneTag's
+tag reads. Nothing has run on a real U1.
 
 ## Goal
 
@@ -119,7 +120,7 @@ U1_AFC bridge fixed on PAXX.
 | Orca's or the screen's filament-to-head choice for a print | Kept, rewritten to use AFC's own mapping. AFC's version reads the choice 5 seconds after the start, so the first heads can be wrong, and keeps it for later prints |
 | SpoolLink support | Drop; Kiln has no SpoolLink |
 | `install.sh` and PAXX paths | Drop; Kiln installs plugins |
-| The planning functions and `test_plan.py` | The map function is kept in `afc_kiln_u1.py` with its tests in `test_u1.py`; the spool planning waits for phase 3 |
+| The planning functions and `test_plan.py` | The map function is kept in `afc_kiln_u1.py` with its tests in `test_u1.py`; the spool planning is LaneTag's (`u1_afc.py`) |
 
 U1_AFC stays available for PAXX and gets a note pointing here for Kiln.
 
@@ -128,17 +129,41 @@ U1_AFC stays available for PAXX and gets a note pointing here for Kiln.
 One owner per piece of data:
 
 - **AFC** owns each lane's spool and writes `lane_data`.
-- **lanetag-klipper** reads the tags (it can already take over the heads'
-  readers on Kiln's U1) and should hand a spool to AFC with `SET_SPOOL_ID`, as
-  it does on the AD5X. That code is only in its AD5X part today; its U1 part
-  knows nothing about AFC and writes its own lane records. **This is a change in
-  lanetag-klipper**, needed for phase 3.
+- **lanetag-klipper** reads the tags with the heads' readers and hands each
+  spool to AFC with `SET_SPOOL_ID`. With AFC there it keeps no spool itself,
+  leaves Moonraker's active spool to AFC and writes no lane records. This is a
+  change in lanetag-klipper (`platforms/u1_afc.py`), not released yet: with an
+  older version both would keep the heads' spools.
 - **print_task_config** (the U1's own record, which the screen and Orca use)
   is written by AFC from the lane. In November AFC wrote the sub-type as
   `NONE`, which blocked Orca's filament matching. It still does, and it also
   erases the U1's type and color for lanes AFC knows nothing about. The plugin
-  now stops that for lanes without a Spoolman spool. Lanes with one still get
-  sub-type `NONE` (phase 3).
+  stops that for lanes without a Spoolman spool. For lanes with one it sets the
+  sub-type from the filament's name in Spoolman ("PLA Matte Red" is Matte, the
+  names are the U1's), else keeps the tag's, else Basic, and sets the U1's flag
+  for soft filament.
+
+What the simulator showed (`tests/emu_kiln_u1_spools.py`, with a real Moonraker
+and Spoolman):
+
+- The tags are read before AFC's PREP, and AFC clears a lane that gets a spool
+  that early. LaneTag waits for PREP.
+- AFC fetches a spool from Spoolman after the command has returned, and refuses
+  one that another lane still has. LaneTag first clears the lanes whose spool
+  changed, then gives AFC one spool at a time.
+- AFC leaves the spool on a lane whose filament was pulled out, so the next
+  filament would be booked on it. The plugin clears the lane, unless
+  `remember_spool` is on.
+- The U1 reads a tag twice, and the second read puts the tag's own values back
+  over the spool's. The plugin writes the spool's again after five seconds.
+- AFC refuses a spool without a remaining weight. Kiln's LaneTag adds unknown
+  tags to Spoolman by itself, and a tag that has no weight on it (OpenSpool)
+  gives such a spool. LaneTag says so; the lane has the tag's material and color
+  but no spool until a weight is set in Spoolman and the tag is read again.
+- On a new Moonraker database the AFC panels show "Error getting data from
+  moonraker" once: AFC looks for its statistics, which don't exist yet.
+
+Not covered: OrcaSlicer itself (only the two records it reads were checked).
 
 AFC's developers have said that RFID on the U1 is their next task (#991). When
 it lands we compare it with LaneTag and keep one of them, not both.
@@ -197,7 +222,7 @@ deltakit-afc stays for printers on DeltaKit.
 | One AFC version for all printers | One pin; an AFC update has to pass the tests of every supported printer |
 | Releases reach everyone: Kiln follows the tags | Keep U1 work on a branch until it is tested; no tag from it |
 | AFC fixes not in our pin: loading while paused then resuming on a U1 (#1003), purge length (#976) | Our own guard covers part of the first. Move the pin when both reach a stable AFC release, or test AFC's DEV branch on the simulator |
-| Two programs writing lanes or the same macros | A test that lists every writer of `lane_data` and every replaced macro on each printer |
+| Two programs writing lanes or the same macros | On the U1 `emu_kiln_u1_spools.py` checks that `lane_data` has only AFC's records, and that a print works with both plugins' `SDCARD_PRINT_FILE`. A list of every replaced macro on each printer is still to do |
 
 ## Phases
 
@@ -218,6 +243,8 @@ without a decision.
 3. **Spools on the U1.** lanetag-klipper to AFC, Spoolman, Orca's filament
    list, the AFC panels in Mainsail, Fluidd and HelixScreen. Includes the
    lanetag-klipper change.
+   **Done 2026-12-28** (`tests/emu_kiln_u1_spools.py`, seven scenarios, and the
+   three AFC panels looked at with four spools).
    *Done when:* a scanned tag shows the same spool everywhere and only AFC
    writes the lanes.
 4. **The real U1.** Only when you say so. In order: start-up and PREP, head

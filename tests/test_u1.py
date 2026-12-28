@@ -113,6 +113,133 @@ class Runout(unittest.TestCase):
         self.assertIs(self.run_it(Lane(False)), Lane.State.NONE)
 
 
+KNOWN = ["Basic", "Matte", "Silk", "HF", "95A", "95A HF", "Full Spectrum"]
+
+
+class SubType(unittest.TestCase):
+    def test_from_the_name(self):
+        for name, want in (("PLA Matte Black", "Matte"),
+                           ("PLA-Silk Gold", "Silk"),
+                           ("TPU 95A HF", "95A HF"), ("TPU 95A", "95A"),
+                           ("PLA full spectrum", "Full Spectrum"),
+                           ("PLA Silky", "Basic"), (None, "Basic")):
+            self.assertEqual(u1.sub_type(name, KNOWN, "NONE"), want, name)
+
+    def test_the_tags_is_kept(self):
+        self.assertEqual(u1.sub_type("Jet Black", KNOWN, "SnapSpeed"),
+                         "SnapSpeed")
+
+
+class SpoolOnU1(unittest.TestCase):
+    """A lane's spool and the U1's print_task_config"""
+    def setUp(self):
+        self.printing = False
+        self.cleared, self.saved = [], []
+        self.config = {"filament_type": ["PLA"], "filament_vendor": ["Sunlu"],
+                       "filament_sub_type": ["Silk"], "filament_soft": [False],
+                       "filament_color_rgba": ["FF0000FF"]}
+        self.task = types.SimpleNamespace(print_task_config=self.config)
+        self.lane = types.SimpleNamespace(
+            name="e0", lane_extruder_index=0, spool_id=7, material="PETG",
+            color="#00FF00", filament_name="", spool_vendor="", load_state=True,
+            remember_spool=False, sent=0,
+            extruder_obj=types.SimpleNamespace(tool_start_state=False))
+        self.lane.send_lane_data = lambda: None
+
+        def write(lane):        # as AFC: a new table, no sub-type
+            self.writes += 1
+            new = {k: list(v) for k, v in self.task.print_task_config.items()}
+            new["filament_type"][0] = lane.material
+            new["filament_color_rgba"][0] = lane.color.lstrip("#") + "FF"
+            new["filament_sub_type"][0] = "NONE"
+            self.task.print_task_config = new
+        self.writes = 0
+        spool = types.SimpleNamespace(
+            set_snapmaker_filament_params=write,
+            clear_values=lambda lane: (
+                self.cleared.append(lane.name),
+                setattr(lane, "spool_id", None), setattr(lane, "material", ""),
+                setattr(lane, "color", "")))
+        params = types.SimpleNamespace(
+            get_is_soft=lambda vendor, material, sub: material == "TPU")
+        core = types.SimpleNamespace(printer=types.SimpleNamespace(
+            get_reactor=lambda: None,
+            lookup_object=lambda name, default=None: params))
+        self.part = u1.U1Part(core)
+        self.part.task = self.task
+        self.part.afc = types.SimpleNamespace(
+            spool=spool, in_toolchange=False, save_vars=lambda: None,
+            function=types.SimpleNamespace(is_printing=lambda: self.printing))
+        self.part._save_task = lambda: self.saved.append(1)
+        self.part._hook_filament_info()
+        self.part.sub_types = KNOWN
+
+    def now(self, key):
+        return self.task.print_task_config[key][0]
+
+    def polls(self, n, there=True):
+        for _ in range(n):
+            self.part._check_filament(self.lane, {"filament_detected": there})
+            self.part._check_out(self.lane, {"filament_detected": there})
+
+    def test_shown_after_a_while_and_once(self):
+        self.polls(u1.DIFFERENT_POLLS - 1)
+        self.assertEqual(self.writes, 0)
+        self.polls(20)
+        self.assertEqual(self.writes, 1)
+        self.assertEqual((self.now("filament_type"),
+                          self.now("filament_sub_type")), ("PETG", "Basic"))
+        self.assertTrue(self.saved)
+
+    def test_not_while_printing(self):
+        self.printing = True
+        self.polls(20)
+        self.assertEqual(self.writes, 0)
+
+    def test_soft(self):
+        self.lane.material = "TPU"
+        self.polls(u1.DIFFERENT_POLLS)
+        self.assertIs(self.now("filament_soft"), True)
+
+    def test_same_type_keeps_the_tags_sub_type(self):
+        self.lane.material = "PLA"
+        self.part.afc.spool.set_snapmaker_filament_params(self.lane)
+        self.assertEqual(self.now("filament_sub_type"), "Silk")
+
+    def test_only_the_sub_type_differs(self):
+        """The tag was read again after AFC had written the spool"""
+        self.lane.material, self.lane.color = "PLA", "#FF0000"
+        self.lane.filament_name = "PLA Matte Red"
+        self.polls(20)
+        self.assertEqual((self.writes, self.now("filament_sub_type")),
+                         (1, "Matte"))
+        self.lane.filament_name = "Red"     # says nothing: the tag's stays
+        self.polls(20)
+        self.assertEqual(self.writes, 1)
+
+    def test_cleared_lane_takes_the_u1s(self):
+        self.polls(u1.DIFFERENT_POLLS + 1)
+        self.lane.spool_id, self.lane.material = None, ""
+        self.polls(1)
+        self.polls(1)
+        self.assertEqual(self.lane.material, "PETG")
+
+    def test_pulled_out(self):
+        self.polls(u1.OUT_POLLS - 1, there=False)
+        self.assertEqual(self.cleared, [])
+        self.polls(10, there=False)     # and the U1's record doesn't return
+        self.assertEqual(self.cleared, ["e0"])
+        self.assertEqual(self.lane.material, "")
+
+    def test_kept_while_in_the_head_or_wanted(self):
+        self.lane.extruder_obj.tool_start_state = True
+        self.polls(5, there=False)
+        self.lane.extruder_obj.tool_start_state = False
+        self.lane.remember_spool = True
+        self.polls(5, there=False)
+        self.assertEqual(self.cleared, [])
+
+
 class Files(unittest.TestCase):
     AFC = os.path.join(ROOT, "AFC-Klipper-Add-On", "templates")
     OWN = {"gcode_macro _AFC_KILN_UNLOAD"}

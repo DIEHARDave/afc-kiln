@@ -10,6 +10,10 @@
 #   - a load made on the U1 (screen, AUTO_FEEDING) marks AFC's lane loaded;
 #   - material, color and vendor set on the U1 (screen, RFID tag) go into
 #     AFC's lane, and AFC doesn't write its empty values over them;
+#   - a lane's Spoolman spool shows on the U1 with its sub-type (AFC writes
+#     NONE, and Orca then finds no matching filament) and the U1's flag for
+#     soft filament;
+#   - filament pulled out of the feeder takes the lane's spool with it;
 #   - the filament to head map of Snapmaker Orca and the screen applies from
 #     the print's first line and ends with that print.
 #
@@ -19,6 +23,9 @@ import logging
 
 POLL = 1.
 FEEDER_EMPTY_POLLS = 2      # in a row, before the print pauses
+DIFFERENT_POLLS = 5         # in a row, before the U1 gets the lane's spool again
+OUT_POLLS = 2               # in a row, before a lane without filament is cleared
+DEFAULT_SUB_TYPE = 'Basic'  # the U1's name for a filament without one
 DEFAULT_WEIGHT = 1000.      # g; web pages draw a lane of 0 g as an empty spool
 
 
@@ -44,6 +51,15 @@ def same_filament(lane, filament):
     return ((lane.material or '').upper() == filament[0].upper()
             and '#' + (lane.color or '').lstrip('#').upper()
             == (filament[1] or '#'))
+
+
+def sub_type(name, known, now):
+    """The U1's sub-type of a Spoolman filament: the longest of the U1's
+    names (known) in the filament's name, else what the U1 has (a tag's)"""
+    words = ' %s ' % ' '.join((name or '').replace('-', ' ').split()).upper()
+    found = [k for k in known
+             if ' %s ' % k.replace('-', ' ').upper() in words]
+    return max(found, key=len) if found else set_value(now) or DEFAULT_SUB_TYPE
 
 
 def plan_tool_map(table, used, tool_cmds, lane_of_head):
@@ -72,6 +88,9 @@ class U1Part:
         self.feeder_state = {}      # lane name: the feeder's last state
         self.feeder_empty = {}      # lane name: polls in a row
         self.filament = {}          # lane name: the U1's last head_filament()
+        self.different = {}         # lane name: (what the U1 has, polls)
+        self.out = {}               # lane name: polls in a row
+        self.sub_types = []         # the U1's names for them
         self.hooked = False
         self.saved_map = None       # AFC's own map while a print has another
 
@@ -179,10 +198,11 @@ class U1Part:
                 try:
                     feeder = lane._feed_obj.get_status(eventtime).get(
                         lane.feed_channel, {})
-                    self._check_filament(lane)
+                    self._check_filament(lane, feeder)
                     self._check_load(lane, feeder)
                     self._check_feeder(lane, feeder)
                     self._check_left_empty(lane, feeder)
+                    self._check_out(lane, feeder)
                 except Exception:
                     logging.exception("afc_kiln: lane %s", lane.name)
         return self.reactor.monotonic() + POLL
@@ -191,18 +211,58 @@ class U1Part:
         return head_filament(self.task.print_task_config,
                              lane.lane_extruder_index)
 
-    def _check_filament(self, lane):
+    def _check_filament(self, lane, feeder):
         filament = self._head_filament(lane)
-        if filament == self.filament.get(lane.name):
+        if lane.spool_id:
+            self._show_spool(lane, filament)
+            return
+        if (feeder.get('filament_detected') is False
+                and not lane.extruder_obj.tool_start_state):
+            return      # what the U1 still has is gone; see _check_out
+        if filament == self.filament.get(lane.name) and lane.material:
             return
         self.filament[lane.name] = filament
-        # A lane with a Spoolman spool keeps that spool's values
-        if lane.spool_id or not filament[0] or same_filament(lane, filament):
+        if not filament[0] or same_filament(lane, filament):
             return
         lane.material, lane.color, vendor = filament
         if vendor:
             lane.spool_vendor = vendor
         lane.send_lane_data()
+        self.afc.save_vars()
+
+    def _show_spool(self, lane, filament):
+        """A lane with a Spoolman spool keeps that spool's values, and the U1
+        shows them (it has the tag's own after a read). Not at once: a new
+        spool's tag comes just before its spool."""
+        i = lane.lane_extruder_index
+        now = self.task.print_task_config['filament_sub_type'][i]
+        same = (same_filament(lane, filament) and now
+                == sub_type(lane.filament_name, self.sub_types, now))
+        if (same or not lane.material
+                or not lane.load_state or self.afc.function.is_printing()):
+            self.different.pop(lane.name, None)
+            return
+        last, n = self.different.get(lane.name, (None, 0))
+        n = n + 1 if last == (filament, now) else 1
+        self.different[lane.name] = ((filament, now), n)
+        if n == DIFFERENT_POLLS:    # once: the U1 may not know the material
+            self.afc.spool.set_snapmaker_filament_params(lane)
+
+    def _check_out(self, lane, feeder):
+        """AFC leaves the spool on the lane when the filament is pulled out,
+        and the next one would be printed, and booked, as the old"""
+        if (feeder.get('filament_detected') is not False
+                or lane.extruder_obj.tool_start_state
+                or not (lane.spool_id or lane.material or lane.color)
+                or lane.remember_spool or self.afc.in_toolchange
+                or self.afc.function.is_printing()):
+            self.out.pop(lane.name, None)
+            return
+        n = self.out[lane.name] = self.out.get(lane.name, 0) + 1
+        if n < OUT_POLLS:
+            return
+        self.out.pop(lane.name)
+        self.afc.spool.clear_values(lane)
         self.afc.save_vars()
 
     def _check_load(self, lane, feeder):
@@ -236,6 +296,14 @@ class U1Part:
         nothing, or nothing new, would only erase what the U1 has (and Orca
         reads)."""
         spool = self.afc.spool
+        # The U1's names, as Snapmaker writes them ("95A HF", "Silk")
+        try:
+            from extras.filament_protocol import (
+                FILAMENT_PROTO_SUB_TYPE_MAPPING as known)
+            self.sub_types = [k for k in known if set_value(k)]
+        except ImportError:
+            pass
+        params = self.printer.lookup_object('filament_parameters', None)
         write = spool.set_snapmaker_filament_params
 
         def write_new(lane):
@@ -243,8 +311,29 @@ class U1Part:
                 filament = self._head_filament(lane)
                 if not lane.material or same_filament(lane, filament):
                     return
+            i = lane.lane_extruder_index
+            before = self.task.print_task_config
             write(lane)
+            now = self.task.print_task_config       # a new one, if it wrote
+            material = set_value(now['filament_type'][i])
+            if now is before or not material:
+                return
+            same = before['filament_type'][i] == material
+            now['filament_sub_type'][i] = sub_type(
+                lane.filament_name, self.sub_types,
+                before['filament_sub_type'][i] if same else '')
+            if params is not None:
+                now['filament_soft'][i] = bool(params.get_is_soft(
+                    now['filament_vendor'][i], material,
+                    now['filament_sub_type'][i]))
+            self._save_task()
         spool.set_snapmaker_filament_params = write_new
+
+    def _save_task(self):
+        from extras.print_task_config import DEFAULT_PRINT_TASK_CONFIG
+        self.printer.update_snapmaker_config_file(
+            self.task.config_path, self.task.print_task_config,
+            DEFAULT_PRINT_TASK_CONFIG)
 
     # -- the print's filament to head map -------------------------------------
 
