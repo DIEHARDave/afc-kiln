@@ -6,9 +6,10 @@
   "url": "https://github.com/DIEHARDave/afc-kiln",
   "requires_os": "1.22",
   "hosts": ["klippy"],
-  "devices": ["flashforge,ad5x"],
+  "devices": ["flashforge,ad5x", "snapmaker,u1"],
   "parts": {
-    "printers/ifs.cfg": {"requires": ["filament.ifs"]}
+    "printers/ifs.cfg": {"requires": ["filament.ifs"]},
+    "printers/u1.cfg": {"requires": ["tool.multi", "filament.lanes"]}
   },
   "requires": [],
   "conflicts": [],

@@ -14,7 +14,8 @@
 #   module in those folders (AFC, AFC_lane lane1, AFC_spool, ...) is created
 #   from there, the way Klipper's own load_object would.
 # What only one printer needs is in that printer's own module
-# (PRINTER_PARTS; afc_kiln_ifs.py for the AD5X) and settings (printers/).
+# (PRINTER_PARTS; afc_kiln_ifs.py for the AD5X, afc_kiln_u1.py for the
+# Snapmaker U1) and settings (printers/).
 #
 # One thing changes in AFC: a lane loaded while the print is paused leaves
 # the saved position to RESUME (_restore_pos).
@@ -52,7 +53,7 @@ UNIT_DIR = os.path.join(PLUGIN_DIR, 'afc_ifs')
 # includes the file that fits the printer, right after plugin.cfg).
 DEVICE_FILE = '/etc/kiln/device.json'
 DEFAULT_PRINTER = 'ad5x'
-PRINTER_PARTS = {'ad5x': 'afc_kiln_ifs'}
+PRINTER_PARTS = {'ad5x': 'afc_kiln_ifs', 'snapmakeru1': 'afc_kiln_u1'}
 # Kiln restarts Moonraker when this file appears
 MOONRAKER_RESTART_FILE = '/data/ad5x/kiln-update/restart-moonraker'
 

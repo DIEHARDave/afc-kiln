@@ -190,13 +190,14 @@ Tested in an emulator only (a simulated BoxTurtle), not with a real unit yet.
 
 ## How the plugin is laid out
 
-Only the AD5X is supported today. What every printer needs is kept apart from
-what the AD5X needs, so that other Kiln OS printers can follow:
+The AD5X is the supported printer. The Snapmaker U1 part has only run on a
+simulator, never on a real U1. What every printer needs is kept apart from what
+one printer needs:
 
-| | Every printer | AD5X |
-|---|---|---|
-| Settings | `plugin.cfg` | `printers/ifs.cfg` |
-| Code | `extras/afc_kiln.py` | `extras/afc_kiln_ifs.py`, `afc_ifs/` |
+| | Every printer | AD5X | Snapmaker U1 |
+|---|---|---|---|
+| Settings | `plugin.cfg` | `printers/ifs.cfg` | `printers/u1.cfg` |
+| Code | `extras/afc_kiln.py` | `extras/afc_kiln_ifs.py`, `afc_ifs/` | `extras/afc_kiln_u1.py` |
 
 Kiln includes the file in `printers/` that fits the printer (`parts` in
 `plugin.json`). On a printer without a part the plugin stops with a message.
@@ -222,6 +223,11 @@ kiln-os checkout (`--kiln`); see its `--help`.
 
 `python3 tests/test_bootstrap.py` checks the afclite removal and the AFC
 checkout following `AFC_COMMIT` on their own (no Klipper).
+
+`tests/emu_kiln_u1.py` runs one scenario (load, runout, filament map, ...) on
+Kiln's Snapmaker U1 in kiln-sim; its `--help` says what it needs.
+`python3 tests/test_u1.py` checks the U1 part without Klipper, and that
+`printers/u1.cfg` still matches the pinned AFC.
 
 `KILN_EMU_WORK` (work folder) and `KILN_EMU_PORT` let `emu_kiln_afc.py` and
 `emu_kiln_pause.py` run side by side, each with its own `--klipper` copy.

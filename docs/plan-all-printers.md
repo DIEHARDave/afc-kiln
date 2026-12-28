@@ -1,6 +1,7 @@
 # Plan: one afc-kiln plugin for every Kiln OS printer
 
-Status: draft, 2026-12-27. Phase 1 is done (not released); the rest isn't built.
+Status: 2026-12-28. Phases 1 and 2 are done (not released): the AD5X part is
+separate, and the U1 part works on the simulator. Nothing has run on a real U1.
 
 ## Goal
 
@@ -111,14 +112,14 @@ U1_AFC bridge fixed on PAXX.
 
 | Piece | Plan |
 |---|---|
-| Loads made on the screen or feeder mark the AFC lane loaded | Keep |
+| Loads made on the screen or feeder mark the AFC lane loaded | Kept, and unloads too: the head's switch still sees the tip after the U1's unload |
 | Spool, material and color from the head's tag reach the lane | Keep the behavior, new source: lanetag-klipper (below) |
-| Head runout pauses, or switches to the runout lane | Test first: AFC ignored it in November, and its runout check has not changed since. Keep our fix if it still does |
-| Empty side feeder pauses when there is no runout lane | Keep |
-| Orca's or the screen's filament-to-head choice for a print | Test first: AFC gained its own version in #932 and #943, both in our pinned commit. Drop ours if AFC's is enough |
+| Head runout pauses, or switches to the runout lane | Kept. AFC still ignores it for every lane it has not loaded since Klipper started, and prints on without filament |
+| Empty side feeder pauses when there is no runout lane | Kept |
+| Orca's or the screen's filament-to-head choice for a print | Kept, rewritten to use AFC's own mapping. AFC's version reads the choice 5 seconds after the start, so the first heads can be wrong, and keeps it for later prints |
 | SpoolLink support | Drop; Kiln has no SpoolLink |
 | `install.sh` and PAXX paths | Drop; Kiln installs plugins |
-| The planning functions and `test_plan.py` | Keep as they are |
+| The planning functions and `test_plan.py` | The map function is kept in `afc_kiln_u1.py` with its tests in `test_u1.py`; the spool planning waits for phase 3 |
 
 U1_AFC stays available for PAXX and gets a note pointing here for Kiln.
 
@@ -134,8 +135,10 @@ One owner per piece of data:
   lanetag-klipper**, needed for phase 3.
 - **print_task_config** (the U1's own record, which the screen and Orca use)
   is written by AFC from the lane. In November AFC wrote the sub-type as
-  `NONE`, which blocked Orca's filament matching. Check this on the current
-  version.
+  `NONE`, which blocked Orca's filament matching. It still does, and it also
+  erases the U1's type and color for lanes AFC knows nothing about. The plugin
+  now stops that for lanes without a Spoolman spool. Lanes with one still get
+  sub-type `NONE` (phase 3).
 
 AFC's developers have said that RFID on the U1 is their next task (#991). When
 it lands we compare it with LaneTag and keep one of them, not both.
@@ -145,8 +148,21 @@ it lands we compare it with LaneTag and keep one of them, not both.
 On PAXX, AFC needed one change in Klipper's `extruder.py`: a raised "Invalid
 extruder name" error becomes a logged warning. Snapmaker's published source has
 that error, and Kiln's U1 patches don't change it. Klipper is read-only on Kiln.
-In order of preference: confirm it is still needed; have the plugin avoid it at
-runtime; carry a patch in Kiln's U1 port.
+It was not needed in any simulator test (start-up, head changes, loads, remapped
+prints), so there is no patch.
+
+### Found on the simulator
+
+- AFC's U1 code switches on under Kiln by itself.
+- AFC's own unload stops with "Filament stuck in toolhead", because the head's
+  switch still sees filament after the 60 mm retract. The plugin unloads with
+  the U1's feeder instead (`custom_unload_cmd`). Whether a real U1 has the same
+  problem is a question for phase 4; the feeder's unload is right either way.
+- A runout lane in another head takes over, but AFC then goes on treating the
+  empty head as loaded. The plugin marks it empty.
+- After a runout pause: new filament in, loaded on the U1, `RESUME` works.
+- `T4` to `T31` stay Kiln's own macros. They follow the print's map, but AFC
+  doesn't check that the head is loaded.
 
 ### Extra lanes on the U1
 
@@ -193,6 +209,7 @@ without a decision.
    *Done when:* all existing AD5X tests pass unchanged, and Klipper on an AD5X
    ends up with the same AFC settings as v0.4.1.
 2. **U1 on the simulator.** Kiln's U1 configuration with the plugin.
+   **Done 2026-12-28** (`tests/emu_kiln_u1.py`, ten scenarios).
    *Done when:* Klipper starts, AFC's PREP finishes with four lanes, `T0`-`T3`
    change heads through AFC, and a load, an unload, a load while paused, and a
    runout all behave. This also answers the "test first" rows above.
@@ -239,6 +256,5 @@ Phases 1 to 3 need no printer.
   branches (API 1.29)
 - The U1 running Kiln, read-only: features, `compatible` names, Klipper objects
 
-Read from code but not tried on a printer: that AFC's U1 code switches on under
-Kiln, the state of head runout in the current AFC, and everything about the T1
-and V400 on Kiln.
+Tried on the simulator only: everything about the U1. Read from code but not
+tried: everything about the T1 and V400 on Kiln.
