@@ -222,6 +222,12 @@ prints), so there is no patch.
   the real U1 with 5b094b4: 9 minutes of printing from the tube, a pause at the
   head, and the new filament went in, loaded and printed on with the tube left
   in place.
+- Removal passes: after `DISABLE_PLUGIN` and a Klipper restart, Klipper's
+  objects, commands and settings are the same as before the install. LaneTag
+  finds the spools again from their tags, and HelixScreen, once restarted,
+  writes `lane_data` again. What stays: the plugin's own folder,
+  `config/AFC/AFC.var.unit`, and two Moonraker database entries (`afc_stats`,
+  and HelixScreen's `helix-screen-afc-overrides`).
 - AFC keeps showing the runout message after the print has resumed and
   finished, although its error state is cleared.
 
@@ -286,6 +292,7 @@ without a decision.
 4. **The real U1.** Only when you say so. In order: start-up and PREP, head
    changes without filament, one load and unload, a single-color print, a
    four-color print, a deliberate runout.
+   **Done 2026-12-28** (findings above; the runout needed a change).
    *Done when:* all of these pass, and removing the plugin leaves the U1 as it
    was.
 5. **Release.** README per printer, `snapmaker,u1` in `devices`, the Kiln plugin
