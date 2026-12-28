@@ -12,13 +12,9 @@
 #   its code (the afc_lib package, which AFC's installer adds with pip);
 # - printer.load_object is wrapped so a section or object named after a
 #   module in those folders (AFC, AFC_lane lane1, AFC_spool, ...) is created
-#   from there, the way Klipper's own load_object would;
-# - AFC's hardcoded unit-type lists learn the "IFS" type of afc_ifs/AFC_IFS.py;
-# - another AFC unit in place of the IFS (AFC/afc_unit.cfg, which
-#   afc_unit.example.cfg starts): with an [AFC_FF] section in the config,
-#   plugin.cfg's IFS unit sections are dropped and [AFC_FF]
-#   (afc_ifs/AFC_FF.py, the AD5X head sensor as AFC's toolhead sensor) is
-#   created before [AFC_extruder] needs it.
+#   from there, the way Klipper's own load_object would.
+# What only one printer needs is in that printer's own module
+# (PRINTER_PARTS; afc_kiln_ifs.py for the AD5X) and settings (printers/).
 #
 # One thing changes in AFC: a lane loaded while the print is paused leaves
 # the saved position to RESUME (_restore_pos).
@@ -34,14 +30,11 @@
 #
 # Copyright (C) 2026 DIEHARDave. GPLv3, like Klipper and AFC.
 
-import ast
-import configparser
 import importlib
 import json
 import logging
 import os
 import re
-import shutil
 import subprocess
 import sys
 
@@ -54,27 +47,24 @@ AFC_COMMIT_FILE = os.path.join(PLUGIN_DIR, 'AFC_COMMIT')
 AFC_REPO = 'https://github.com/AFCProject/AFC-Klipper-Add-On.git'
 GIT_TIMEOUT = 300
 UNIT_DIR = os.path.join(PLUGIN_DIR, 'afc_ifs')
-IFS_TYPE = 'IFS'
-# Section of afc_ifs/AFC_FF.py: its presence switches to another AFC unit
-FF_SECTION = 'AFC_FF'
+# Which printer this is, and the module in extras/ with its part of the
+# plugin. A printer's settings are in printers/ (plugin.json "parts": Kiln
+# includes the file that fits the printer, right after plugin.cfg).
+DEVICE_FILE = '/etc/kiln/device.json'
+DEFAULT_PRINTER = 'ad5x'
+PRINTER_PARTS = {'ad5x': 'afc_kiln_ifs'}
+# Kiln restarts Moonraker when this file appears
+MOONRAKER_RESTART_FILE = '/data/ad5x/kiln-update/restart-moonraker'
 
-# KILN_AFCLite (plugin "afclite") is replaced by this plugin. Both make the
-# AFC object and CHANGE_TOOL, so they can't start together; Kiln's
-# ad5x_plugins defaults (its [ad5x_plugins] options override them).
-AFCLITE = 'afclite'
-AFCLITE_SPOOL_PREFIX = 'kiln_afclite_spool_e'
-KILN_PATHS = {
-    'plugins_file': '/home/klipper/printer_data/config/plugins.cfg',
-    'moonraker_file': '/home/klipper/printer_data/config/moonraker-plugins.conf',
-    'user_dir': '/data/ad5x/plugins',
-    'moonraker_restart_file': '/data/ad5x/kiln-update/restart-moonraker',
-}
-# ad5x_plugins' include line: [include <dir>/<name>/plugi[n].cfg]
-INCLUDE_RE = re.compile(r"^\s*\[include\s+\S*/(?P<name>[A-Za-z0-9_.-]+)/"
-                        r"plugi(?:n|\[n\])\.cfg\s*\]\s*$")
-# AFC_IFS reads this next to AFC's VarFile: lane spools to keep at its
-# first spool sync (afclite's, or Kiln's spoolman slots)
-SEED_SUFFIX = '.afclite-spools.json'
+def printer_id(device_file=DEVICE_FILE):
+    """The printer's Kiln OS id. Without a usable device file it is the
+    AD5X, as for Kiln's own plugin manager."""
+    try:
+        with open(device_file) as f:
+            name = json.load(f).get('id')
+    except (OSError, ValueError, AttributeError):
+        return DEFAULT_PRINTER
+    return name if isinstance(name, str) and name else DEFAULT_PRINTER
 
 
 def _git(args, cwd=None, timeout=GIT_TIMEOUT):
@@ -145,7 +135,7 @@ NEW_BRANCH = 'main'
 
 
 def move_to_main(plugin_dir=PLUGIN_DIR,
-                 restart_file=KILN_PATHS['moonraker_restart_file']):
+                 restart_file=MOONRAKER_RESTART_FILE):
     """Renames the plugin checkout's branch master to main. Returns what
     changed, or None. Never raises: Klipper must start either way."""
     if not os.path.isdir(os.path.dirname(restart_file)):
@@ -185,113 +175,6 @@ def move_to_main(plugin_dir=PLUGIN_DIR,
     except OSError as e:
         logging.info("afc_kiln: %s: %s", restart_file, e)
     return "plugin branch %s -> %s" % (OLD_BRANCH, NEW_BRANCH)
-
-
-def _write_atomic(path, text):
-    tmp = path + '.tmp'
-    with open(tmp, 'w') as f:
-        f.write(text)
-    os.replace(tmp, path)
-
-
-def _afclite_spools(config):
-    """slot -> spool ID afclite kept in save_variables (it uses Kiln's
-    spoolman slots instead when that plugin is on; AFC_IFS reads those)."""
-    if not config.has_section('save_variables'):
-        return {}
-    path = config.getsection('save_variables').get('filename', None,
-                                                     note_valid=False)
-    if not path:
-        return {}
-    vars_ = configparser.ConfigParser()
-    try:
-        vars_.read(os.path.expanduser(path))
-        items = vars_.items('Variables') if vars_.has_section('Variables') else []
-    except configparser.Error:
-        return {}
-    spools = {}
-    for key, val in items:
-        if not key.startswith(AFCLITE_SPOOL_PREFIX):
-            continue
-        try:
-            slot = int(key[len(AFCLITE_SPOOL_PREFIX):]) + 1
-            sid = int(ast.literal_eval(val) or 0)
-        except (ValueError, SyntaxError, TypeError):
-            continue
-        if 1 <= slot <= 16 and sid > 0:
-            spools[str(slot)] = sid
-    return spools
-
-
-def retire_afclite(config):
-    """Disable and delete KILN_AFCLite. Returns True when it was enabled in
-    this Klipper start (Klipper then has to restart without it)."""
-    opts = dict(KILN_PATHS)
-    if config.has_section('ad5x_plugins'):
-        sect = config.getsection('ad5x_plugins')
-        for key in opts:
-            opts[key] = sect.get(key, opts[key], note_valid=False)
-    pdir = os.path.join(opts['user_dir'], AFCLITE)
-    try:
-        with open(opts['plugins_file']) as f:
-            lines = f.read().splitlines()
-    except OSError:
-        lines = []
-    def is_afclite(line):
-        m = INCLUDE_RE.match(line)
-        return m is not None and m.group('name') == AFCLITE
-    keep = [l for l in lines if not is_afclite(l)]
-    enabled = len(keep) != len(lines)
-    try:
-        with open(os.path.join(pdir, 'plugin.json')) as f:
-            installed = json.load(f).get('name') == AFCLITE
-    except (OSError, ValueError, AttributeError):
-        installed = False
-    if not enabled and not installed:
-        return False
-    # Switching over from afclite: the lane spools it had, for AFC_IFS's
-    # first spool sync (an afclite that was already off left AFC in charge)
-    if enabled and config.has_section('AFC'):
-        var = config.getsection('AFC').get('VarFile', None, note_valid=False)
-        if var:
-            try:
-                os.makedirs(os.path.dirname(var), exist_ok=True)
-                _write_atomic(var + SEED_SUFFIX,
-                              json.dumps({'slots': _afclite_spools(config)}))
-            except OSError as e:
-                logging.warning("afc_kiln: can't write %s: %s",
-                                var + SEED_SUFFIX, e)
-    if enabled:
-        _write_atomic(opts['plugins_file'], "\n".join(keep) + "\n")
-    # Its Moonraker part (update_manager entry) goes too; Moonraker would
-    # stop on an include of a file that is gone
-    mr_changed = False
-    try:
-        with open(opts['moonraker_file']) as f:
-            mr = f.read().splitlines()
-        mine = '/%s/moonraker.conf' % AFCLITE
-        mr_keep = [l for l in mr if not (l.strip().startswith('[include')
-                                         and mine in l)]
-        if mr_keep != mr:
-            _write_atomic(opts['moonraker_file'], "\n".join(mr_keep) + "\n")
-            mr_changed = True
-    except OSError:
-        pass
-    if installed:
-        if os.path.islink(pdir):
-            os.unlink(pdir)
-        else:
-            shutil.rmtree(pdir)
-    if mr_changed:
-        try:
-            with open(opts['moonraker_restart_file'], 'w') as f:
-                f.write("plugins\n")
-        except OSError as e:
-            logging.info("afc_kiln: %s: %s", opts['moonraker_restart_file'], e)
-    logging.info("afc_kiln: retired afclite (was %s%s)",
-                 "enabled" if enabled else "disabled",
-                 ", deleted %s" % pdir if installed else "")
-    return enabled
 
 
 def _add_paths(afc_dir):
@@ -338,51 +221,6 @@ def _forget_modules(dirs):
     return sorted(gone)
 
 
-def _teach_unit_type():
-    # AFC keeps per-type behavior in module-level lists; IFS lanes behave
-    # like OpenAMS lanes (one sensor per lane, no lane stepper).
-    lane_mod = importlib.import_module('extras.AFC_lane')
-    try:
-        unit_mod = importlib.import_module('extras.AFC_unit')
-    except ModuleNotFoundError:
-        unit_mod = importlib.import_module('afc_lib.unit')
-    for lst in (lane_mod.ONLY_LOAD_TYPES, lane_mod.EXCLUDE_TYPES,
-                unit_mod.SENSORLESS_UNITS):
-        if IFS_TYPE not in lst:
-            lst.append(IFS_TYPE)
-
-
-def drop_ifs_unit(fileconfig):
-    """Remove the IFS unit's sections (plugin.cfg's [AFC_IFS IFS], its hub,
-    and every lane whose unit is an AFC_IFS unit) from Klipper's parsed
-    config, for another AFC unit in place of the IFS. Returns their names."""
-    sections = fileconfig.sections()
-    units = [s.split(None, 1)[1] for s in sections
-             if s.startswith('AFC_IFS ') and len(s.split()) == 2]
-    if not units:
-        return []
-    drop = ['AFC_IFS %s' % (u,) for u in units]
-    hubs = set()
-    for u in units:
-        sec = 'AFC_IFS %s' % (u,)
-        hubs.add(fileconfig.get(sec, 'hub') if fileconfig.has_option(sec, 'hub') else u)
-    used_hubs = set()
-    for s in sections:
-        parts = s.split()
-        if len(parts) != 2 or s in drop:
-            continue
-        unit = (fileconfig.get(s, 'unit') if fileconfig.has_option(s, 'unit') else '')
-        if parts[0] in ('AFC_lane', 'AFC_stepper') and unit.split(':')[0] in units:
-            drop.append(s)
-        elif fileconfig.has_option(s, 'hub'):
-            used_hubs.add(fileconfig.get(s, 'hub'))
-    drop += ['AFC_hub %s' % (h,) for h in sorted(hubs - used_hubs)
-             if fileconfig.has_section('AFC_hub %s' % (h,))]
-    for s in drop:
-        fileconfig.remove_section(s)
-    return drop
-
-
 class KilnAFC:
     def __init__(self, config):
         self.printer = printer = config.get_printer()
@@ -393,7 +231,14 @@ class KilnAFC:
             note = None
         if note:
             logging.info("afc_kiln: %s; Moonraker restarts", note)
-        self._retire_afclite(config)
+        self.printer_id = printer_id()
+        part = PRINTER_PARTS.get(self.printer_id)
+        if part is None:
+            raise config.error(
+                "afc_kiln: this plugin doesn't support this printer (%s) yet. "
+                "Run DISABLE_PLUGIN NAME=afc" % (self.printer_id,))
+        self.part = importlib.import_module('extras.' + part).load_part(self)
+        self.part.prepare(config)
         afc_path = config.get('afc_path', None)
         self.afc_dir = afc_path or DEFAULT_AFC_DIR
         if afc_path is None:
@@ -417,19 +262,15 @@ class KilnAFC:
         reloaded = _forget_modules(self.dirs)
         if reloaded:
             logging.info("afc_kiln: reloading %d AFC modules", len(reloaded))
-        _teach_unit_type()
+        self.part.modules_ready()
         self._prepare_varfile(config)
-        self.dropped = drop_ifs_unit(config.fileconfig)             if config.has_section(FF_SECTION) else []
+        # Sections the printer's part took out of the config
+        self.dropped = self.part.adapt_config(config)
         self._orig_load_object = printer.load_object
-        printer.load_object = self._load_object
+        printer.load_object = self.load_object
         printer.register_event_handler('klippy:connect', self._connect)
         logging.info("afc_kiln: AFC modules from %s", ", ".join(self.dirs))
-        if config.has_section(FF_SECTION):
-            # [AFC_extruder extruder] (plugin.cfg) comes before the unit file's
-            # [AFC_FF] and looks AFC_FF's head sensor up when it loads
-            self._load_object(config, FF_SECTION)
-            logging.info("afc_kiln: another AFC unit in place of the IFS; "
-                         "dropped %s", ", ".join(self.dropped) or "nothing")
+        self.part.load_first(config)
 
     def _connect(self):
         self.afc = self.printer.lookup_object('AFC', None)
@@ -449,26 +290,6 @@ class KilnAFC:
                 self.afc.current_state = type(self.afc.current_state).IDLE
             return
         self._afc_restore_pos(move_z_first)
-
-    def _retire_afclite(self, config):
-        # ENABLE_PLUGIN NAME=afc with afclite still on: this start has
-        # both, which can't work. Drop afclite, then restart without it.
-        try:
-            was_on = retire_afclite(config)
-        except OSError as e:
-            raise config.error(
-                "afc_kiln: can't remove afclite (KILN_AFCLite): %s. Run "
-                "DISABLE_PLUGIN NAME=afclite, then REMOVE_PLUGIN NAME=afclite"
-                % (e,))
-        if not was_on:
-            return
-        reactor = self.printer.get_reactor()
-        reactor.register_callback(
-            lambda e: self.printer.request_exit('restart'),
-            reactor.monotonic() + 2.)
-        raise config.error(
-            "KILN_AFC replaces afclite (KILN_AFCLite): afclite is now "
-            "disabled and deleted. Klipper restarts without it in a moment.")
 
     def _prepare_varfile(self, config):
         # AFC's PREP stops with "AFC.var.unit file not found" on a first
@@ -493,12 +314,12 @@ class KilnAFC:
                 return True
         return False
 
-    def _load_object(self, config, section, *default):
+    def load_object(self, config, section, *default):
         objects = self.printer.objects
         if section in objects:
             return objects[section]
         if section in self.dropped:
-            # Klipper's section list was made before drop_ifs_unit
+            # Klipper's section list was made before adapt_config
             return None
         parts = section.split()
         if not parts or not self._module_file(parts[0]):
@@ -514,7 +335,7 @@ class KilnAFC:
         return objects[section]
 
     def get_status(self, eventtime):
-        return {'afc_path': self.afc_dir}
+        return {'afc_path': self.afc_dir, 'printer': self.printer_id}
 
 
 # Kiln OS 1.0 keeps kiln_ names for itself (v0.1.0-rc1 on), so this plugin's

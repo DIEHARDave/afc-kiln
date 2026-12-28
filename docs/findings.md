@@ -19,7 +19,7 @@ since 2026-11-08: PREP, idle unload and load work; no print yet.
   `IFS_UNLOAD`, `IFS_SWAP` and `IFS_EJECT`, feeds the lane sensors from
   `printer.ifs.loaded_channels`, mirrors Kiln's `ifs.channel` into AFC,
   and syncs lane material/color with Kiln's `ifs_materials` both ways.
-- `plugin.cfg`: AFC's cut, park, poop, kick, wipe, tip forming and z_hop
+- `plugin.cfg` and `printers/ifs.cfg`: AFC's cut, park, poop, kick, wipe, tip forming and z_hop
   are off (Kiln's IFS commands do that work); `force_assign_map` hands
   T0-T3 to AFC (Kiln's macros become `_T0`-`_T3`).
 

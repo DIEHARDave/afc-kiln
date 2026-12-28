@@ -11,6 +11,8 @@ drives AFC's commands through kiln_test_probe.py.
         --emu /mnt/d/Dev/3D-Printing/KILN_IFSJacker/emulator \\
         --python ~/klippy-test-env/bin/python
 
+With --kiln <kiln-os checkout> Kiln's own plugin manager loads the plugin.
+
 Linux only (ptys, FIFOs).
 """
 import argparse
@@ -166,7 +168,9 @@ pause_on_runout: True
 MORE_LINKS = {}
 
 def plugin_cfg(args):
-    text = open(os.path.join(PLUGIN, "plugin.cfg")).read()
+    # The two files Kiln includes on an AD5X, in its order
+    text = "\n".join(open(os.path.join(PLUGIN, fn)).read()
+                     for fn in ("plugin.cfg", "printers/ifs.cfg"))
     text = text.replace("/home/klipper/printer_data/config/AFC",
                         os.path.join(WORK, "AFC"))
     text = text.replace("[afc_kiln]\n", "[afc_kiln]\nafc_path: %s\n" % args.afc)
@@ -177,11 +181,73 @@ def plugin_cfg(args):
                         "extruder: extruder\nhead_sensor: filament_switch_sensor toolhead\n", 1)
     return text
 
+def managed_cfg(args):
+    """The plugin loaded by Kiln's own plugin manager (--kiln): enabled in
+    plugins.cfg, its files included by plugins-active.cfg, the test's options
+    in sections after it as in an owner's local.cfg."""
+    user = os.path.join(WORK, "plugins")
+    mine = os.path.join(user, "afc")
+    os.makedirs(mine)
+    # Copies: Kiln takes no module folder that is a link out of the plugin
+    for name in ("printers", "extras", "afc_ifs"):
+        shutil.copytree(os.path.join(PLUGIN, name), os.path.join(mine, name),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("plugin.json", "plugin.cfg", "AFC_COMMIT"):
+        shutil.copy(os.path.join(PLUGIN, name), mine)
+    args.afc = shutil.copytree(
+        args.afc, os.path.join(mine, "AFC-Klipper-Add-On"),
+        ignore=shutil.ignore_patterns(".git", "__pycache__", "tests"))
+    plugins = os.path.join(WORK, "plugins.cfg")
+    with open(plugins, "w") as f:
+        f.write("[include %s/plugi[n].cfg]\n" % mine)
+    none = os.path.join(WORK, "none")
+    sys.path.insert(0, os.path.join(args.kiln, "klipper", "common", "extras"))
+    import ad5x_plugins
+    # What Kiln's Klipper does before it reads its config
+    active, skipped, _, text = ad5x_plugins.write_active(
+        plugins, none, user, catalog_file=none, ifs_flag=none,
+        device=ad5x_plugins.read_device(none, none, none))
+    check("Kiln's plugin manager takes the plugin on an AD5X",
+          list(active) == ["afc"] and not skipped, (active, skipped))
+    check("and includes the AD5X part after plugin.cfg",
+          "/afc/plugi[n].cfg]\n[include %s/printers/ifs.cfg]" % mine in text, text)
+    return """
+[ad5x_plugins]
+plugins_file: %(plugins)s
+moonraker_file: %(work)s/moonraker-plugins.conf
+user_dir: %(user)s
+shipped_dir: %(none)s
+staging_dir: %(work)s/staging
+catalog_file: %(none)s
+moonraker_restart_file: %(work)s/restart-moonraker
+ifs_mcu_dir: %(none)s
+ifs_klipper_flag: %(none)s
+generic_ifs_cfg: %(none)s
+factory_cfg: %(none)s
+plugins_root_dir: %(none)s
+agent_dir: %(none)s
+host_file: %(none)s
+device_file: %(none)s
+device_features_file: %(none)s
+features_file: %(none)s
+[include %(work)s/plugins-active.cfg]
+
+[afc_kiln]
+afc_path: %(afc)s
+[AFC]
+VarFile: %(work)s/AFC/AFC.var
+moonraker_port: %(port)d
+moonraker_host: http://127.0.0.1
+[AFC_IFS IFS]
+head_sensor: filament_switch_sensor toolhead
+""" % {"plugins": plugins, "work": WORK, "user": user, "none": none,
+       "afc": args.afc, "port": MOONRAKER_PORT}
+
 class Klippy:
     def __init__(self, args):
         base = open(os.path.join(args.emu, "klipper_test", "printer.cfg")).read()
         base = base.replace("channels: auto\n", "").replace("/tmp/kiln_ifs_test", WORK).replace("/tmp/ifs\n", LINK + "\n")
-        cfg = base + TEST_CFG + plugin_cfg(args)
+        cfg = base + TEST_CFG + (managed_cfg if args.kiln else plugin_cfg)(args)
         cfg += "\n[kiln_test_probe]\ndir: %s\nobjects: %s\n" % (WORK, PROBE_OBJECTS)
         self.cfg = os.path.join(WORK, "printer.cfg")
         open(self.cfg, "w").write(cfg)
@@ -550,16 +616,25 @@ def main():
     ap.add_argument("--klipper", required=True)
     ap.add_argument("--afc", required=True, help="AFC-Klipper-Add-On checkout")
     ap.add_argument("--emu", required=True, help="KILN_IFSJacker emulator dir")
+    ap.add_argument("--kiln", help="kiln-os checkout (v1.3.0 or later): its plugin "
+                    "manager loads the plugin, as on a printer")
     ap.add_argument("--python", default=sys.executable)
     args = ap.parse_args()
     args.afc = os.path.expanduser(args.afc)
     args.emu = os.path.expanduser(args.emu)
+    args.kiln = args.kiln and os.path.expanduser(args.kiln)
     extras = os.path.join(os.path.expanduser(args.klipper), "klippy", "extras")
     links = {"ifs.py": os.path.join(HERE, "kiln_files", "ifs.py"),
              "kiln_test_probe.py": os.path.join(args.emu, "klipper_test", "kiln_test_probe.py"),
              "afc_kiln.py": os.path.join(PLUGIN, "extras", "afc_kiln.py"),
+             "afc_kiln_ifs.py": os.path.join(PLUGIN, "extras", "afc_kiln_ifs.py"),
              "spoolman_slots.py": os.path.join(HERE, "kiln_files", "spoolman_slots.py"),
              "emu_head_sensor.py": os.path.join(HERE, "emu_head_sensor.py")}
+    if args.kiln:
+        # Kiln finds the plugin's own modules
+        del links["afc_kiln.py"], links["afc_kiln_ifs.py"]
+        links["ad5x_plugins.py"] = os.path.join(
+            args.kiln, "klipper", "common", "extras", "ad5x_plugins.py")
     links.update(MORE_LINKS)
     for name, target in links.items():
         path = os.path.join(extras, name)

@@ -28,8 +28,11 @@ cd /data/ad5x/plugins
 su -s /bin/sh klipper -c "git clone --recurse-submodules https://github.com/DIEHARDave/afc-kiln afc"
 ```
 
-Needs Kiln OS 1.0 or later (plugin API 1.7, `"requires_os": "1.7"`;
-on Kiln v0.0.x use the `kiln-v0` branch, v0.1.10). Kiln loads
+Needs Kiln OS v1.3.0 or later (plugin API 1.22, `"requires_os": "1.22"`).
+**On an older Kiln OS, Kiln skips this version: AFC is off and Klipper shows
+a warning.** Update Kiln OS first. To stay on Kiln OS v1.0 to v1.2, stay on
+v0.4.1 of this plugin (`git checkout v0.4.1` in its folder, as the klipper
+user); on Kiln v0.0.x use the `kiln-v0` branch, v0.1.10. Kiln loads
 AFC's modules from the plugin's `module_dirs`. AFC (the AFC Project's
 repository, about 16 MB) is a git submodule at the tested commit, the one
 in `AFC_COMMIT`.
@@ -177,13 +180,26 @@ purge and brush at the purge box.
    its end: its `[mcu]` (`serial: /dev/serial/by-id/usb-Klipper_...`) and
    its unit, hub and lane sections, from AFC's `templates/` and
    `config/mcu/` in `/data/ad5x/plugins/afc/AFC-Klipper-Add-On`.
-3. `RESTART`. `plugin.cfg` includes that file; its `[AFC_FF]` section makes
+3. `RESTART`. `printers/ifs.cfg` includes that file; its `[AFC_FF]` section makes
    the plugin leave out its IFS unit sections. Delete the file and `RESTART`
    to go back to the IFS.
 4. Measure `tool_stn` and `tool_stn_unload` (head sensor to nozzle) and set
    them under `[AFC_extruder extruder]` in that file.
 
 Tested in an emulator only (a simulated BoxTurtle), not with a real unit yet.
+
+## How the plugin is laid out
+
+Only the AD5X is supported today. What every printer needs is kept apart from
+what the AD5X needs, so that other Kiln OS printers can follow:
+
+| | Every printer | AD5X |
+|---|---|---|
+| Settings | `plugin.cfg` | `printers/ifs.cfg` |
+| Code | `extras/afc_kiln.py` | `extras/afc_kiln_ifs.py`, `afc_ifs/` |
+
+Kiln includes the file in `printers/` that fits the printer (`parts` in
+`plugin.json`). On a printer without a part the plugin stops with a message.
 
 ## Tests
 
@@ -193,7 +209,10 @@ python3 tests/emu_kiln_afc.py --klipper ~/kiln-klipper \
     --python ~/klippy-test-env/bin/python
 ```
 
-`tests/emu_kiln_pause.py` takes the same options. It loads lanes while a print
+With `--kiln ~/kiln-os` (a kiln-os checkout, v1.3.0 or later) Kiln's own plugin
+manager loads the plugin in that test, as on a printer.
+
+`tests/emu_kiln_pause.py` takes the same options, without `--kiln`. It loads lanes while a print
 is paused, with Kiln's own pause and resume macros, and checks every move.
 
 `python3 tests/emu_kiln_ff_unit.py` runs the plugin with another AFC unit

@@ -100,7 +100,8 @@ def build_klippy(args):
         os.symlink(target, os.path.join(extras, name))
     if args.source == "plugin":
         # KILN_AFC's bootstrap finds AFC (afc_path) and afc_ifs/ (AFC_IFS, AFC_FF)
-        link("afc_kiln.py", os.path.join(tk.PLUGIN, "extras", "afc_kiln.py"))
+        for f in ("afc_kiln.py", "afc_kiln_ifs.py"):
+            link(f, os.path.join(tk.PLUGIN, "extras", f))
     else:
         afc = os.path.join(args.afc_root, "extras")
         for f in sorted(os.listdir(afc)):
@@ -126,8 +127,8 @@ def build_config(args):
     # The cut also tells the model the strand got shorter
     cut = CUT_SIM
     if args.source == "plugin":
-        # What KILN_AFC ships: plugin.cfg (IFS sections, [afc_kiln] bootstrap,
-        # the AFC/afc_unit.cfg include) + afc_unit.example.cfg with the unit
+        # What KILN_AFC ships: plugin.cfg ([afc_kiln] bootstrap), printers/ifs.cfg
+        # (IFS sections, the AFC/afc_unit.cfg include) + afc_unit.example.cfg with the unit
         afc_cfg = tk.plugin_cfg(args)
         unit_file = (open(os.path.join(tk.PLUGIN, "afc_unit.example.cfg")).read()
                      + UNIT_CFG + cut)
@@ -265,7 +266,7 @@ def run(args, k):
     check("AFC object exists", st and '_error' not in st, st.get('_error'))
     log = open(k.log, errors="replace").read()
     if args.source == "plugin":
-        check("bootstrap: AFC/afc_unit.cfg's [AFC_FF] drops plugin.cfg's IFS unit sections",
+        check("bootstrap: AFC/afc_unit.cfg's [AFC_FF] drops the IFS unit sections",
               "dropped AFC_IFS IFS, AFC_lane lane1, AFC_lane lane2, AFC_lane lane3, "
               "AFC_lane lane4, AFC_hub IFS" in log)
     check("AFC_FF shortened the head ADC report time",

@@ -4,7 +4,12 @@
   "version": "0.4.1",
   "author": "DIEHARDave",
   "url": "https://github.com/DIEHARDave/afc-kiln",
-  "requires_os": "1.7",
+  "requires_os": "1.22",
+  "hosts": ["klippy"],
+  "devices": ["flashforge,ad5x"],
+  "parts": {
+    "printers/ifs.cfg": {"requires": ["filament.ifs"]}
+  },
   "requires": [],
   "conflicts": [],
   "module_dirs": [

@@ -6,19 +6,22 @@ and the AFC checkout following AFC_COMMIT, against a local git repo.
 
 No Klipper needed (afc_kiln imports nothing of Klipper's at load).
 """
-import importlib.util
+import importlib
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-spec = importlib.util.spec_from_file_location(
-    "afc_kiln", os.path.join(os.path.dirname(HERE), "extras", "afc_kiln.py"))
-afc_kiln = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(afc_kiln)
+# As Kiln's plugin loader has them: the plugin's extras/ on Klipper's package
+extras = types.ModuleType("extras")
+extras.__path__ = [os.path.join(os.path.dirname(HERE), "extras")]
+sys.modules["extras"] = extras
+afc_kiln = importlib.import_module("extras.afc_kiln")
+afc_kiln_ifs = importlib.import_module("extras.afc_kiln_ifs")
 
 
 class ConfigError(Exception):
@@ -118,7 +121,7 @@ class Retire(unittest.TestCase):
 
     def test_enabled(self):
         self.write_enabled("camera", "afclite", "afclite2", "afc")
-        self.assertTrue(afc_kiln.retire_afclite(Config(self.sections)))
+        self.assertTrue(afc_kiln_ifs.retire_afclite(Config(self.sections)))
         text = open(self.plugins).read()
         self.assertNotIn("/afclite/", text)
         for n in ("camera", "afclite2", "afc"):
@@ -131,16 +134,16 @@ class Retire(unittest.TestCase):
         self.assertFalse(os.path.exists(self.lite))
         self.assertTrue(os.path.isdir(self.other))
         self.assertTrue(os.path.exists(self.restart))
-        seed = json.load(open(self.var + afc_kiln.SEED_SUFFIX))
+        seed = json.load(open(self.var + afc_kiln_ifs.SEED_SUFFIX))
         self.assertEqual(seed, {"slots": {"1": 12, "4": 7}})
 
     def test_installed_but_off(self):
         self.write_enabled("afc")
         before = open(self.plugins).read()
-        self.assertFalse(afc_kiln.retire_afclite(Config(self.sections)))
+        self.assertFalse(afc_kiln_ifs.retire_afclite(Config(self.sections)))
         self.assertFalse(os.path.exists(self.lite))
         self.assertEqual(open(self.plugins).read(), before)
-        self.assertFalse(os.path.exists(self.var + afc_kiln.SEED_SUFFIX))
+        self.assertFalse(os.path.exists(self.var + afc_kiln_ifs.SEED_SUFFIX))
         self.assertFalse(os.path.exists(self.restart))
 
     def test_not_there(self):
@@ -148,7 +151,7 @@ class Retire(unittest.TestCase):
         shutil.rmtree(self.lite)
         self.write_enabled("afc")
         before = open(self.plugins).read()
-        self.assertFalse(afc_kiln.retire_afclite(Config(self.sections)))
+        self.assertFalse(afc_kiln_ifs.retire_afclite(Config(self.sections)))
         self.assertEqual(open(self.plugins).read(), before)
         self.assertTrue(os.path.isdir(self.other))
 
@@ -157,13 +160,13 @@ class Retire(unittest.TestCase):
         with open(os.path.join(self.lite, "plugin.json"), "w") as f:
             json.dump({"name": "something"}, f)
         self.write_enabled("afc")
-        self.assertFalse(afc_kiln.retire_afclite(Config(self.sections)))
+        self.assertFalse(afc_kiln_ifs.retire_afclite(Config(self.sections)))
         self.assertTrue(os.path.isdir(self.lite))
 
     def test_no_kiln(self):
         # The emulator test and plain Klipper: no ad5x_plugins, default
         # paths that don't exist
-        self.assertFalse(afc_kiln.retire_afclite(Config({})))
+        self.assertFalse(afc_kiln_ifs.retire_afclite(Config({})))
 
     def test_bootstrap_restarts(self):
         self.write_enabled("afclite", "afc")
@@ -348,7 +351,46 @@ class PluginPin(unittest.TestCase):
             meta = json.load(f)
         self.assertEqual(meta["module_dirs"],
                          ["afc_ifs", "AFC-Klipper-Add-On/extras"])
-        self.assertEqual(meta["requires_os"], "1.7")
+        # devices, hardware and parts are read from 1.22 on
+        self.assertEqual(meta["requires_os"], "1.22")
+
+
+class WhichPrinter(unittest.TestCase):
+    """The printer's part of the plugin, by /etc/kiln/device.json."""
+    ROOT = os.path.dirname(HERE)
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.file = os.path.join(self.tmp.name, "device.json")
+    def tearDown(self):
+        self.tmp.cleanup()
+    def write(self, text):
+        with open(self.file, "w") as f:
+            f.write(text)
+    def test_id(self):
+        self.write('{"id": "snapmakeru1"}')
+        self.assertEqual(afc_kiln.printer_id(self.file), "snapmakeru1")
+    def test_unusable_file_is_the_ad5x(self):
+        self.assertEqual(afc_kiln.printer_id(self.file), "ad5x")
+        for text in ("", "no json", "[]", "{}", '{"id": null}', '{"id": ""}'):
+            self.write(text)
+            self.assertEqual(afc_kiln.printer_id(self.file), "ad5x", text)
+    def test_other_printer_is_refused(self):
+        real = afc_kiln.printer_id
+        afc_kiln.printer_id = lambda: "neptune4max"
+        try:
+            with self.assertRaises(ConfigError) as e:
+                afc_kiln.KilnAFC(Config({}))
+        finally:
+            afc_kiln.printer_id = real
+        self.assertIn("neptune4max", str(e.exception))
+    def test_files_are_there(self):
+        for mod in afc_kiln.PRINTER_PARTS.values():
+            self.assertTrue(callable(
+                importlib.import_module("extras." + mod).load_part))
+        with open(os.path.join(self.ROOT, "plugin.json")) as f:
+            parts = json.load(f)["parts"]
+        have = {"printers/" + n for n in os.listdir(os.path.join(self.ROOT, "printers"))}
+        self.assertEqual(set(parts), have)
 
 
 class ForgetModules(unittest.TestCase):
@@ -408,7 +450,7 @@ class AfcLib(unittest.TestCase):
 
 
 class DropIfsUnit(unittest.TestCase):
-    """Another AFC unit in place of the IFS: plugin.cfg's IFS unit sections go."""
+    """Another AFC unit in place of the IFS: the IFS unit sections go."""
     CFG = """
 [AFC_extruder extruder]
 [AFC_hub IFS]
@@ -436,7 +478,7 @@ unit: Turtle_1:2
 
     def test_drops_ifs_sections_only(self):
         fc = self.parse(self.CFG)
-        got = afc_kiln.drop_ifs_unit(fc)
+        got = afc_kiln_ifs.drop_ifs_unit(fc)
         self.assertEqual(sorted(got), ["AFC_IFS IFS", "AFC_hub IFS",
                                        "AFC_lane lane1", "AFC_lane lane5"])
         self.assertEqual(fc.sections(), ["AFC_extruder extruder", "AFC_BoxTurtle Turtle_1",
@@ -444,13 +486,13 @@ unit: Turtle_1:2
 
     def test_no_ifs_unit_nothing_dropped(self):
         fc = self.parse("[AFC_BoxTurtle Turtle_1]\nhub: Turtle_1\n[AFC_FF]\n")
-        self.assertEqual(afc_kiln.drop_ifs_unit(fc), [])
+        self.assertEqual(afc_kiln_ifs.drop_ifs_unit(fc), [])
         self.assertEqual(len(fc.sections()), 2)
 
     def test_shared_hub_kept(self):
         fc = self.parse("[AFC_hub H]\n[AFC_IFS IFS]\nhub: H\n[AFC_lane lane1]\nunit: IFS:1\n"
                         "[AFC_BoxTurtle T]\nhub: H\n")
-        self.assertEqual(sorted(afc_kiln.drop_ifs_unit(fc)), ["AFC_IFS IFS", "AFC_lane lane1"])
+        self.assertEqual(sorted(afc_kiln_ifs.drop_ifs_unit(fc)), ["AFC_IFS IFS", "AFC_lane lane1"])
         self.assertTrue(fc.has_section("AFC_hub H"))
 
 
