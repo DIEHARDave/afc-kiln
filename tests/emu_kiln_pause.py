@@ -1,4 +1,5 @@
-"""Loading a lane while a print is paused, then RESUME.
+"""Loading a lane while a print is paused, or after a tool change that
+failed in a print, then RESUME.
 
 Same emulator and options as emu_kiln_afc.py, with Kiln's own pause and
 resume macros (kiln_files/pause.cfg: a pause parks the head over the purge
@@ -32,6 +33,7 @@ position_max: 232
 position_endstop: 215
 
 [ifs]
+select_timeout: 3
 # As Kiln's: to the purge box, then back to where the swap started
 before_gcode:
   SAVE_GCODE_STATE NAME=ifs_swap
@@ -63,6 +65,9 @@ G1 X110 Y100 E2 F600
 G1 X130 Y100 E2 F600
 TEST_SLEEP S=1
 """ % ("TEST_SLEEP S=.25\n" * 40,)
+# Slot 4, then a change to slot 3
+SWAP = PRINT.replace("T0\n", "T3\n").replace(
+    "TEST_SLEEP S=.25\nG1 X120", "TEST_SLEEP S=.25\nT2\nG1 X120")
 NEXT = """G90
 M83
 T0
@@ -145,6 +150,36 @@ def run(args):
         fake.wait()
         print("logs: %s, %s" % (k.log, os.path.join(WORK, "AFC.log")))
 
+def stick(on):
+    open(IFS_CTL, "w").write("stick %d\n" % on)
+    wait_for(lambda: not os.path.exists(IFS_CTL), 5, .05)
+    time.sleep(.3)
+
+def failed_change(api, what):
+    """A print whose change from lane4 to lane3 fails in lane4's unload
+    (issue #2): paused, and RESUME doesn't go on with lane4."""
+    n = start(api, SWAP, "swap.gcode")
+    at_part(n)
+    check(what + ": printing with lane4", wait_for(
+        lambda: afc(api).get("current_load") == "lane4", 5), afc(api).get("current_load"))
+    stick(1)
+    check(what + ": pauses", wait_for(lambda: state(api) == "paused", 60), state(api))
+    time.sleep(1)
+    stick(0)
+    log = open(os.path.join(WORK, "AFC.log")).read()
+    check(what + ": the message names the change",
+          "IFS change from lane4 to lane3 failed" in log, log[-300:])
+    refused(api, what)
+    return n
+
+def refused(api, what):
+    n = len(moves())
+    ok, err, _ = api.gcode("RESUME")
+    time.sleep(2)
+    check(what + ": RESUME refused, names lane3", not ok and "lane3" in str(err), (ok, err))
+    check(what + ": still paused, no move", state(api) == "paused" and len(moves()) == n,
+          (state(api), moves(n)[:3]))
+
 def checks(api):
     api.gcode("SET_KINEMATIC_POSITION X=100 Y=100 Z=10")
     check("PREP: lanes 1-4 Loaded", wait_for(
@@ -188,6 +223,50 @@ def checks(api):
     resume(api, "runout + load")
     open(IFS_CTL, "w").write("insert 1\n")
     wait_for(lambda: lane(api, 1).get("status") == "Loaded", 30)
+
+    failed_change(api, "failed change")
+    ok, err, _ = api.gcode("CHANGE_TOOL LANE=lane3")
+    check("failed change: lane3 loads after", ok and afc(api).get("current_load") == "lane3"
+          and ifs(api).get("channel") == 3, err or (afc(api).get("current_load"), ifs(api)))
+    check("failed change: still paused", state(api) == "paused", state(api))
+    resume(api, "failed change + load")
+
+    # Loaded with Kiln's own command: AFC doesn't see it before RESUME
+    failed_change(api, "failed change + Kiln's load")
+    ok, err, _ = api.gcode("IFS_LOAD SLOT=3")
+    check("failed change + Kiln's load: slot 3 is in", ok and ifs(api).get("channel") == 3,
+          err or ifs(api).get("channel"))
+    resume(api, "failed change + Kiln's load")
+    check("failed change + Kiln's load: AFC has lane3 after", wait_for(
+        lambda: afc(api).get("current_load") == "lane3", 10), afc(api).get("current_load"))
+
+    # The user takes another lane for the rest: only on their word
+    failed_change(api, "other lane")
+    api.gcode("CHANGE_TOOL LANE=lane2")
+    refused(api, "other lane")
+    n = len(moves())
+    ok, err, _ = api.gcode("RESUME FORCE=1")
+    finish(api)
+    check("other lane: RESUME FORCE=1 prints the rest",
+          ok and state(api) == "complete" and fed(moves(n), 100, .4) == [(120, 2.0), (130, 2.0)],
+          (err, state(api), fed(moves(n), 100, .4)))
+
+    # Or gives the print's tool to another lane
+    failed_change(api, "tool on another lane")
+    ok, err, _ = api.gcode("SET_MAP LANE=lane1 MAP=T2\nCHANGE_TOOL LANE=lane1")
+    check("tool on another lane: loads", ok and afc(api).get("current_load") == "lane1",
+          err or afc(api).get("current_load"))
+    resume(api, "tool on another lane")
+    api.gcode("SET_MAP LANE=lane3 MAP=T2")
+
+    failed_change(api, "failed change + cancel")
+    api.gcode("CANCEL_PRINT")
+    wait_for(lambda: state(api) in ("cancelled", "standby"), 30)
+    time.sleep(2)
+    n = start(api, PRINT.replace("T0\n", ""), "pause.gcode")
+    at_part(n)
+    api.gcode("PAUSE")
+    resume(api, "print after a failed change + cancel")
 
     n = start(api, PRINT, "pause.gcode")
     at_part(n)

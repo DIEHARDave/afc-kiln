@@ -2,7 +2,7 @@
 
 Every tick the fake reads (and deletes) the control file; each line is
 `remove <slot>` or `insert <slot>`, so the test can run a spool out in a
-print.
+print, or `stick 1` / `stick 0`: lane selects never finish / work again.
 
     python3 tests/emu_fake_ifs.py --emu <KILN_IFSJacker/emulator> \\
         --link ~/kiln_afc_test/ifs --ctl ~/kiln_afc_test/ifs_ctl [--speed 40] [--log f]
@@ -24,6 +24,12 @@ def main():
     from fake_ifs import FakeIfs, serve_pty
 
     class CtlIfs(FakeIfs):
+        stuck = False
+        def _handle(self, f, c, p):
+            reply = super()._handle(f, c, p)
+            if f == 24 and self.stuck:
+                self._move(1, 1e9)
+            return reply
         def tick(self):
             super().tick()
             try:
@@ -36,6 +42,11 @@ def main():
                 parts = line.split()
                 if len(parts) == 2 and parts[0] in ("remove", "insert"):
                     getattr(self, parts[0] + "_spool")(int(parts[1]))
+                    print("ctl: %s" % (line,), flush=True)
+                elif len(parts) == 2 and parts[0] == "stick":
+                    self.stuck = parts[1] == "1"
+                    if not self.stuck:
+                        self._handle(15, 0, {})
                     print("ctl: %s" % (line,), flush=True)
 
     serve_pty(CtlIfs(speed=args.speed), args.link,
