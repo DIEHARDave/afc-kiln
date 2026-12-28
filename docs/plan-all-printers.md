@@ -2,7 +2,7 @@
 
 Status: 2026-12-28. Phases 1 to 3 are done (not released): the AD5X part is
 separate, and the U1 part works on the simulator, with spools from LaneTag's
-tag reads. Nothing has run on a real U1.
+tag reads. Phase 4, the real U1, has started: see "Found on the real U1".
 
 ## Goal
 
@@ -190,6 +190,21 @@ prints), so there is no patch.
 - After a runout pause: new filament in, loaded on the U1, `RESUME` works.
 - `T4` to `T31` stay Kiln's own macros. They follow the print's map, but AFC
   doesn't check that the head is loaded.
+
+### Found on the real U1
+
+2026-12-28, Kiln OS image 5e985ef, plugin 422d591, LaneTag 199d96a:
+
+- Start-up and PREP, `T0` to `T3`, and one unload and reload of head 1 with the
+  U1's feeder all pass. A head change takes about 5 seconds.
+- The head's switch still sees filament after the feeder's unload, as on the
+  simulator, so AFC's own unload would have stopped there.
+- A HelixScreen that was already running when AFC was installed keeps its own U1
+  driver and overwrites AFC's `lane_data`. That includes HelixScreens on other
+  computers. After a restart it uses AFC and leaves the records alone. The
+  simulator tests ran without HelixScreen and missed this.
+- Not AFC: head 3 often needs a second pick-up. It did so before AFC was
+  installed, and with the U1's own `PICK_EXTRUDER2`.
 
 ### Extra lanes on the U1
 

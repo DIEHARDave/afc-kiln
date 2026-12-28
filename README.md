@@ -45,6 +45,11 @@ or unload homes the printer first when it isn't homed (AFC's `auto_home`;
 set `auto_home: False` under `[AFC]` in local.cfg to get AFC's "Please
 home printer" error instead).
 
+**Snapmaker U1: restart every HelixScreen once after enabling the plugin**, the
+one on the printer (`/etc/init.d/S70helixscreen restart`) and any on a computer
+that shows this printer, then `RESTART` Klipper. A HelixScreen that was already
+running doesn't notice AFC and overwrites the lane data that OrcaSlicer reads.
+
 ## Updates
 
 Best: `UPDATE_PLUGIN NAME=afc` in the console (or Update under Settings >
@@ -190,8 +195,8 @@ Tested in an emulator only (a simulated BoxTurtle), not with a real unit yet.
 
 ## How the plugin is laid out
 
-The AD5X is the supported printer. The Snapmaker U1 part has only run on a
-simulator, never on a real U1. What every printer needs is kept apart from what
+The AD5X is the supported printer. The Snapmaker U1 part is still being tested
+on a real U1. What every printer needs is kept apart from what
 one printer needs:
 
 | | Every printer | AD5X | Snapmaker U1 |
