@@ -232,7 +232,8 @@ is paused and after a tool change that failed, with Kiln's own pause and resume 
 `python3 tests/emu_kiln_ff_unit.py` runs the plugin with another AFC unit
 (an emulated BoxTurtle, `Zmod_Emulator/klipper/ff_unit_sim.py` from the
 workspace, `--sim`) and Kiln's `ifs.py` and `adc_filament_sensor.py` from a
-kiln-os checkout (`--kiln`); see its `--help`.
+kiln-os checkout (`--kiln`); see its `--help`. With `--manager ~/kiln-os`
+(v1.3.0 or later) Kiln's plugin manager loads the plugin.
 
 `python3 tests/test_bootstrap.py` checks the afclite removal and the AFC
 checkout following `AFC_COMMIT` on their own (no Klipper).

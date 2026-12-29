@@ -98,7 +98,11 @@ def build_klippy(args):
     extras = os.path.join(dst, "extras")
     def link(name, target):
         os.symlink(target, os.path.join(extras, name))
-    if args.source == "plugin":
+    if args.manager:
+        # Kiln's plugin manager finds the plugin's own modules
+        link("ad5x_plugins.py", os.path.join(args.manager, "klipper", "common", "extras",
+                                             "ad5x_plugins.py"))
+    elif args.source == "plugin":
         # KILN_AFC's bootstrap finds AFC (afc_path) and afc_ifs/ (AFC_IFS, AFC_FF)
         for f in ("afc_kiln.py", "afc_kiln_ifs.py"):
             link(f, os.path.join(tk.PLUGIN, "extras", f))
@@ -129,7 +133,16 @@ def build_config(args):
     if args.source == "plugin":
         # What KILN_AFC ships: plugin.cfg ([afc_kiln] bootstrap), printers/ifs.cfg
         # (IFS sections, the AFC/afc_unit.cfg include) + afc_unit.example.cfg with the unit
-        afc_cfg = tk.plugin_cfg(args)
+        if args.manager:
+            kiln, args.kiln = args.kiln, args.manager
+            afc_cfg = tk.managed_cfg(args).split("[AFC_IFS IFS]")[0]
+            args.kiln = kiln
+            part = os.path.join(WORK, "plugins", "afc", "printers", "ifs.cfg")
+            text = open(part).read()
+            open(part, "w").write(text.replace("/home/klipper/printer_data/config/AFC",
+                                               os.path.join(WORK, "AFC")))
+        else:
+            afc_cfg = tk.plugin_cfg(args)
         unit_file = (open(os.path.join(tk.PLUGIN, "afc_unit.example.cfg")).read()
                      + UNIT_CFG + cut)
         open(os.path.join(WORK, "AFC", "afc_unit.cfg"), "w").write(unit_file)
@@ -355,6 +368,8 @@ def main():
     ap.add_argument("--afc-root", default=os.path.join(DEV, "AFC-dev"),
                     help="AFC checkout (plugin mode: the afc_path, at AFC_COMMIT)")
     ap.add_argument("--kiln", default=os.path.join(DEV, "kiln-os"), help="kiln-os checkout")
+    ap.add_argument("--manager", type=os.path.abspath, help="kiln-os checkout with plugin "
+                    "API 1.22 or later: its plugin manager loads the plugin")
     ap.add_argument("--emu", default=os.path.join(DEV, "KILN_IFSJacker", "emulator"))
     ap.add_argument("--sim", default=os.path.join(DEV, "Zmod_Emulator", "klipper"),
                     help="dir with ff_unit_sim.py")

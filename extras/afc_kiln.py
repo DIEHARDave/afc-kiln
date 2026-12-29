@@ -269,6 +269,12 @@ class KilnAFC:
         self.dropped = self.part.adapt_config(config)
         self._orig_load_object = printer.load_object
         printer.load_object = self.load_object
+        loader = getattr(self._orig_load_object, '__self__', None)
+        if self.dropped and hasattr(loader, '_load_object'):
+            # Kiln's plugin manager (ad5x_plugins) is going through its list
+            # of the plugins' sections, made before adapt_config, and calls
+            # its own method: it would create the dropped ones
+            loader._load_object = self.load_object
         # The tool change that failed in this print: (tool, lane name)
         self.failed_change = None
         printer.register_event_handler('klippy:connect', self._connect)
